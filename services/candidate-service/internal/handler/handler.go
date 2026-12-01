@@ -13,29 +13,39 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/usamatajemumba/smart-hire/pkg/apperr"
+	"github.com/usamatajemumba/smart-hire/pkg/auth"
 	"github.com/usamatajemumba/smart-hire/pkg/httpx"
 	"github.com/usamatajemumba/smart-hire/services/candidate-service/internal/domain"
 	"github.com/usamatajemumba/smart-hire/services/candidate-service/internal/service"
 )
 
-const ActorHeader = "X-User-ID"
+type Handler struct {
+	svc      *service.Service
+	verifier *auth.Verifier
+}
 
-type Handler struct{ svc *service.Service }
+func New(svc *service.Service, verifier *auth.Verifier) *Handler {
+	return &Handler{svc: svc, verifier: verifier}
+}
 
-func New(svc *service.Service) *Handler { return &Handler{svc: svc} }
-
+// Register mounts the routes. Every route needs a user token; role checks
+// here are coarse, the service checks ownership.
 func (h *Handler) Register(rg *gin.RouterGroup) {
+	anyUser := auth.RequireUser(h.verifier)
+	candidate := auth.RequireUser(h.verifier, auth.RoleCandidate)
+	recruiter := auth.RequireUser(h.verifier, auth.RoleRecruiter)
+
 	c := rg.Group("/candidates")
-	c.POST("", h.register)
-	c.GET("", h.list)
-	c.GET("/:id", h.get)
-	c.PATCH("/:id", h.update)
-	c.DELETE("/:id", h.delete)
-	c.PUT("/:id/skills", h.setSkills)
-	c.PUT("/:id/experiences", h.setExperiences)
-	c.PUT("/:id/educations", h.setEducations)
-	c.POST("/:id/resume", h.uploadResume)
-	c.GET("/:id/resume", h.downloadResume)
+	c.POST("", candidate, h.register)
+	c.GET("", recruiter, h.list)
+	c.GET("/:id", anyUser, h.get)                   // owner or recruiter
+	c.GET("/:id/resume", anyUser, h.downloadResume) // owner or recruiter
+	c.PATCH("/:id", candidate, h.update)
+	c.DELETE("/:id", candidate, h.delete)
+	c.PUT("/:id/skills", candidate, h.setSkills)
+	c.PUT("/:id/experiences", candidate, h.setExperiences)
+	c.PUT("/:id/educations", candidate, h.setEducations)
+	c.POST("/:id/resume", candidate, h.uploadResume)
 }
 
 // ---------- request DTOs ----------
@@ -119,7 +129,7 @@ func (h *Handler) register(c *gin.Context) {
 func (h *Handler) list(c *gin.Context) {
 	page := httpx.PageFromQuery(c)
 	f := domain.CandidateFilter{Skill: c.Query("skill"), Location: c.Query("location"), Query: c.Query("q")}
-	items, total, err := h.svc.List(c.Request.Context(), f, page.Limit, page.Offset)
+	items, total, err := h.svc.List(c.Request.Context(), actor(c), f, page.Limit, page.Offset)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -132,7 +142,7 @@ func (h *Handler) get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	cand, err := h.svc.Get(c.Request.Context(), id)
+	cand, err := h.svc.Get(c.Request.Context(), actor(c), id)
 	respond(c, cand, err)
 }
 
@@ -262,7 +272,7 @@ func (h *Handler) downloadResume(c *gin.Context) {
 	if !ok {
 		return
 	}
-	res, rc, err := h.svc.OpenResume(c.Request.Context(), id)
+	res, rc, err := h.svc.OpenResume(c.Request.Context(), actor(c), id)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -296,7 +306,11 @@ func pathID(c *gin.Context) (uuid.UUID, bool) {
 }
 
 func actor(c *gin.Context) service.Actor {
-	return service.Actor{ID: c.GetHeader(ActorHeader), RequestID: c.GetString(httpx.RequestIDKey)}
+	a := service.Actor{RequestID: c.GetString(httpx.RequestIDKey)}
+	if cl, ok := auth.ClaimsFromGin(c); ok {
+		a.ID, a.Role = cl.Subject, cl.Role
+	}
+	return a
 }
 
 func toSkillInputs(in []skillReq) []service.SkillInput {

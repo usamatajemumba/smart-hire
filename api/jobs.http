@@ -1,20 +1,38 @@
 ### SmartHire job-service samples.
 ### Run with the VS Code "REST Client" extension or JetBrains HTTP Client.
 ### Requests are ordered: run them top to bottom. Responses feed later requests.
+### Everything goes through the API gateway (:8080). Browsing (GET) needs no token; changes need a recruiter token.
 
-@jobs = http://localhost:8081/api/v1
+@gw = http://localhost:8080/api/v1
+@jobs = {{gw}}
 
 ### Health
-GET http://localhost:8081/readyz
+GET http://localhost:8080/readyz
+
+### 0. Log in as a recruiter (through the gateway)
+### Register returns 409 if the account already exists: that's fine, just log in.
+POST {{gw}}/auth/register
+Content-Type: application/json
+
+{ "email": "recruiter-demo@example.com", "password": "correct-horse", "full_name": "Demo Recruiter", "role": "recruiter" }
+
+###
+# @name recruiterLogin
+POST {{gw}}/auth/login
+Content-Type: application/json
+
+{ "email": "recruiter-demo@example.com", "password": "correct-horse" }
+
+@recruiter = {{recruiterLogin.response.body.access_token}}
+
 
 ### 1. Create a draft job (requirements inline, no stages yet)
 # @name createJob
 POST {{jobs}}/jobs
+Authorization: Bearer {{recruiter}}
 Content-Type: application/json
-X-User-ID: recruiter-alice
 
 {
-  "recruiter_id": "0193a000-0000-7000-8000-000000000001",
   "title": "Senior Go Engineer",
   "description": "Build scalable recruitment workflows in Go with Postgres, Kafka and Temporal.",
   "department": "Engineering",
@@ -37,13 +55,13 @@ X-User-ID: recruiter-alice
 
 ### 2. Try to publish -> 422 (no hiring stages yet)
 POST {{jobs}}/jobs/{{jobId}}/publish
-X-User-ID: recruiter-alice
+Authorization: Bearer {{recruiter}}
 
 ### 3. Configure hiring stages (replaces the whole pipeline)
 # @name setStages
 PUT {{jobs}}/jobs/{{jobId}}/stages
+Authorization: Bearer {{recruiter}}
 Content-Type: application/json
-X-User-ID: recruiter-alice
 
 {
   "stages": [
@@ -56,8 +74,8 @@ X-User-ID: recruiter-alice
 
 ### 4. Replace requirements
 PUT {{jobs}}/jobs/{{jobId}}/requirements
+Authorization: Bearer {{recruiter}}
 Content-Type: application/json
-X-User-ID: recruiter-alice
 
 {
   "requirements": [
@@ -69,11 +87,12 @@ X-User-ID: recruiter-alice
 
 ### 5. Partial update. "version" must match the current version, else 409.
 GET {{jobs}}/jobs/{{jobId}}
+Authorization: Bearer {{recruiter}}
 
 ###
 PATCH {{jobs}}/jobs/{{jobId}}
+Authorization: Bearer {{recruiter}}
 Content-Type: application/json
-X-User-ID: recruiter-alice
 
 {
   "version": 3,
@@ -82,24 +101,26 @@ X-User-ID: recruiter-alice
 
 ### 6. Publish -> 200, status=published
 POST {{jobs}}/jobs/{{jobId}}/publish
-X-User-ID: recruiter-alice
+Authorization: Bearer {{recruiter}}
 
 ### 7. Browse published jobs (candidate view)
 GET {{jobs}}/jobs?status=published&q=go&location=islamabad&limit=10&offset=0
 
 ### 8. Audit trail
 GET {{jobs}}/jobs/{{jobId}}/audit
+Authorization: Bearer {{recruiter}}
 
 ### 9. Close, then archive
 POST {{jobs}}/jobs/{{jobId}}/close
-X-User-ID: recruiter-alice
+Authorization: Bearer {{recruiter}}
 
 ###
 POST {{jobs}}/jobs/{{jobId}}/archive
-X-User-ID: recruiter-alice
+Authorization: Bearer {{recruiter}}
 
 ### 10. Validation error example -> 400 with per-field details
 POST {{jobs}}/jobs
+Authorization: Bearer {{recruiter}}
 Content-Type: application/json
 
 { "title": "x", "employment_type": "gig" }

@@ -1,5 +1,5 @@
 # SmartHire developer commands. Run `make help` to list them.
-SERVICES := job-service candidate-service auth-service
+SERVICES := job-service candidate-service auth-service api-gateway
 
 .DEFAULT_GOAL := help
 
@@ -66,6 +66,10 @@ run-candidates: ## Run candidate-service on host (needs `make db`)
 .PHONY: run-auth
 run-auth: ## Run auth-service on host (needs `make db`)
 	go run ./services/auth-service/cmd
+
+.PHONY: run-gateway
+run-gateway: ## Run api-gateway on host (needs the services running)
+	go run ./services/api-gateway/cmd
 
 .PHONY: test
 test: ## Run unit tests with the race detector

@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/usamatajemumba/smart-hire/pkg/apperr"
+	"github.com/usamatajemumba/smart-hire/pkg/auth"
 	"github.com/usamatajemumba/smart-hire/services/candidate-service/internal/domain"
 	"github.com/usamatajemumba/smart-hire/services/candidate-service/internal/repository"
 	"github.com/usamatajemumba/smart-hire/services/candidate-service/internal/storage"
@@ -24,9 +25,41 @@ import (
 // MaxResumeBytes caps resume uploads (5 MiB).
 const MaxResumeBytes = 5 << 20
 
+// Actor is the caller, from the verified JWT (pkg/auth).
 type Actor struct {
-	ID        string
+	ID        string    // user id (JWT `sub`)
+	Role      auth.Role // recruiter | candidate
 	RequestID string
+}
+
+func (a Actor) owns(c *domain.Candidate) bool {
+	return a.ID != "" && c.UserID != nil && a.ID == c.UserID.String()
+}
+
+// Authorization rules (fine-grained, ADR 0005):
+//   - a candidate may change only their own profile;
+//   - a profile may be read by its owner or by any recruiter.
+func requireOwner(a Actor, c *domain.Candidate) error {
+	if !a.owns(c) {
+		return apperr.Forbidden("only the owner of this profile can change it")
+	}
+	return nil
+}
+
+func requireReader(a Actor, c *domain.Candidate) error {
+	if a.Role == auth.RoleRecruiter || a.owns(c) {
+		return nil
+	}
+	return apperr.Forbidden("only the profile owner or a recruiter can view this profile")
+}
+
+// loadOwned loads a candidate and checks the actor owns it.
+func loadOwned(ctx context.Context, r repository.Repository, a Actor, id uuid.UUID) (*domain.Candidate, error) {
+	c, err := r.GetCandidate(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return c, requireOwner(a, c)
 }
 
 type Service struct {
@@ -92,9 +125,14 @@ type EducationInput struct {
 // unique index, not a SELECT-then-INSERT check, so two concurrent sign-ups
 // with the same email cannot both succeed.
 func (s *Service) Register(ctx context.Context, actor Actor, in RegisterInput) (*domain.Candidate, error) {
+	userID, err := uuid.Parse(actor.ID)
+	if err != nil || actor.Role != auth.RoleCandidate {
+		return nil, apperr.Forbidden("only candidate accounts can create a candidate profile")
+	}
 	now := s.now()
 	c := &domain.Candidate{
 		ID:              s.newID(),
+		UserID:          &userID,
 		Email:           strings.ToLower(strings.TrimSpace(in.Email)),
 		FullName:        strings.TrimSpace(in.FullName),
 		Phone:           strings.TrimSpace(in.Phone),
@@ -119,21 +157,29 @@ func (s *Service) Register(ctx context.Context, actor Actor, in RegisterInput) (
 		return s.audit(ctx, tx, actor, c.ID, "candidate.registered", map[string]any{"email": c.Email})
 	})
 	if err != nil {
-		return nil, translate(err, "candidate with this email")
+		return nil, translate(err, "a candidate profile for this account or email")
 	}
 	c.Experiences, c.Educations = []domain.WorkExperience{}, []domain.Education{}
 	return c, nil
 }
 
-func (s *Service) Get(ctx context.Context, id uuid.UUID) (*domain.Candidate, error) {
+func (s *Service) Get(ctx context.Context, actor Actor, id uuid.UUID) (*domain.Candidate, error) {
 	c, err := s.repo.GetCandidate(ctx, id)
 	if err != nil {
 		return nil, translate(err, "candidate")
 	}
+	if err := requireReader(actor, c); err != nil {
+		return nil, err
+	}
 	return c, nil
 }
 
-func (s *Service) List(ctx context.Context, f domain.CandidateFilter, limit, offset int) ([]domain.Candidate, int64, error) {
+// List searches candidates. Recruiters only: candidates must not browse
+// each other's profiles.
+func (s *Service) List(ctx context.Context, actor Actor, f domain.CandidateFilter, limit, offset int) ([]domain.Candidate, int64, error) {
+	if actor.Role != auth.RoleRecruiter {
+		return nil, 0, apperr.Forbidden("only recruiters can search candidates")
+	}
 	out, total, err := s.repo.ListCandidates(ctx, f, limit, offset)
 	if err != nil {
 		return nil, 0, apperr.Internal(err)
@@ -168,6 +214,9 @@ func (s *Service) Update(ctx context.Context, actor Actor, id uuid.UUID, in Upda
 
 	var out *domain.Candidate
 	err := s.repo.InTx(ctx, func(tx repository.Repository) error {
+		if _, err := loadOwned(ctx, tx, actor, id); err != nil {
+			return err
+		}
 		if err := tx.UpdateCandidate(ctx, id, in.Version, fields); err != nil {
 			return err
 		}
@@ -186,6 +235,9 @@ func (s *Service) Update(ctx context.Context, actor Actor, id uuid.UUID, in Upda
 
 func (s *Service) Delete(ctx context.Context, actor Actor, id uuid.UUID) error {
 	err := s.repo.InTx(ctx, func(tx repository.Repository) error {
+		if _, err := loadOwned(ctx, tx, actor, id); err != nil {
+			return err
+		}
 		if err := tx.SoftDeleteCandidate(ctx, id); err != nil {
 			return err
 		}
@@ -239,7 +291,7 @@ func (s *Service) SetEducations(ctx context.Context, actor Actor, id uuid.UUID, 
 func (s *Service) replace(ctx context.Context, actor Actor, id uuid.UUID, action string, count int, apply func(repository.Repository) error) (*domain.Candidate, error) {
 	var out *domain.Candidate
 	err := s.repo.InTx(ctx, func(tx repository.Repository) error {
-		if _, err := tx.GetCandidate(ctx, id); err != nil { // 404 before touching children
+		if _, err := loadOwned(ctx, tx, actor, id); err != nil { // 404/403 before touching children
 			return err
 		}
 		if err := apply(tx); err != nil {
@@ -270,7 +322,7 @@ var allowedResumeTypes = map[string][]string{
 // Order matters: file first, DB row second. If the DB insert fails we delete
 // the file (compensating action), so no row ever points at a missing file.
 func (s *Service) UploadResume(ctx context.Context, actor Actor, id uuid.UUID, fileName string, r io.Reader) (*domain.Resume, error) {
-	if _, err := s.repo.GetCandidate(ctx, id); err != nil {
+	if _, err := loadOwned(ctx, s.repo, actor, id); err != nil {
 		return nil, translate(err, "candidate")
 	}
 
@@ -327,7 +379,14 @@ func (s *Service) UploadResume(ctx context.Context, actor Actor, id uuid.UUID, f
 
 // OpenResume returns the latest resume metadata and a reader for its bytes.
 // The caller must close the reader.
-func (s *Service) OpenResume(ctx context.Context, id uuid.UUID) (*domain.Resume, io.ReadCloser, error) {
+func (s *Service) OpenResume(ctx context.Context, actor Actor, id uuid.UUID) (*domain.Resume, io.ReadCloser, error) {
+	c, err := s.repo.GetCandidate(ctx, id)
+	if err != nil {
+		return nil, nil, translate(err, "candidate")
+	}
+	if err := requireReader(actor, c); err != nil {
+		return nil, nil, err
+	}
 	res, err := s.repo.LatestResume(ctx, id)
 	if err != nil {
 		return nil, nil, translate(err, "resume")

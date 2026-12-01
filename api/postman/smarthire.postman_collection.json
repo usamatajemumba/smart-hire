@@ -1,18 +1,11 @@
 {
   "info": {
     "name": "SmartHire",
-    "description": "Dev-testing collection for job-service and candidate-service.\n\n1. Import this collection and `smarthire-local.postman_environment.json`, then select the environment.\n2. Start the stack: `make up`.\n3. Run the collection (Runner) or click through each folder top to bottom.\n\nAuth: every request sends `Authorization: Bearer {{auth_token}}` (collection-level auth). The services ignore it for now; it is wired so nothing changes when auth-service lands. The actor is sent as `X-User-ID: {{user_id}}` and each request gets a fresh `X-Request-ID`.\n\nRuntime IDs and versions (job_id, job_version, candidate_id, ...) are collection variables set by test scripts.",
+    "description": "Dev-testing collection. Every request goes through the API gateway (`{{base_url}}`, default http://localhost:8080).\n\n1. Import this collection and `smarthire-local.postman_environment.json`, then select the environment.\n2. Start the stack: `make up`.\n3. Run the collection (Runner) or click through the folders top to bottom. Folder 1 must run first: it creates a recruiter and a candidate and saves their access tokens.\n\nAuth: each folder sets bearer auth to `{{recruiter_token}}` or `{{candidate_token}}`; single requests override it (No Auth, or the other role) to show 401/403 cases. To test by hand with your own account, log in and paste the access_token into recruiter_token or candidate_token.\n\nEach request gets a fresh `X-Request-ID`; search for it with `make logs` to follow one request through the gateway and the service.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
-    "type": "bearer",
-    "bearer": [
-      {
-        "key": "token",
-        "value": "{{auth_token}}",
-        "type": "string"
-      }
-    ]
+    "type": "noauth"
   },
   "event": [
     {
@@ -20,8 +13,7 @@
       "script": {
         "type": "text/javascript",
         "exec": [
-          "// Sent on every request: actor id (until JWT auth replaces it) and a fresh request id.",
-          "pm.request.headers.upsert({ key: \"X-User-ID\", value: pm.variables.get(\"user_id\") || \"dev-user\" });",
+          "// Fresh request id on every request: trace it in `make logs` and in audit rows.",
           "pm.request.headers.upsert({ key: \"X-Request-ID\", value: pm.variables.replaceIn(\"{{$guid}}\") });"
         ]
       }
@@ -29,79 +21,102 @@
   ],
   "variable": [
     {
-      "key": "job_base_url",
-      "value": "http://localhost:8081",
-      "description": "job-service base URL (environment value wins if set)"
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "description": "API gateway. Overridden by the environment."
     },
     {
-      "key": "candidate_base_url",
-      "value": "http://localhost:8082",
-      "description": "candidate-service base URL (environment value wins if set)"
+      "key": "password",
+      "value": "correct-horse",
+      "description": "Password for the accounts folder 1 creates."
     },
     {
-      "key": "auth_token",
+      "key": "recruiter_email",
       "value": "",
-      "description": "JWT from auth-service. Not needed yet: services do not check it."
-    },
-    {
-      "key": "user_id",
-      "value": "recruiter-alice",
-      "description": "sent as X-User-ID (actor in audit logs)"
-    },
-    {
-      "key": "recruiter_id",
-      "value": "0193a000-0000-7000-8000-000000000001",
-      "description": "recruiter_id used in job bodies"
-    },
-    {
-      "key": "job_id",
-      "value": "",
-      "description": "Set automatically by test scripts during a run."
-    },
-    {
-      "key": "job_version",
-      "value": "",
-      "description": "Set automatically by test scripts during a run."
-    },
-    {
-      "key": "tmp_job_id",
-      "value": "",
-      "description": "Set automatically by test scripts during a run."
-    },
-    {
-      "key": "candidate_id",
-      "value": "",
-      "description": "Set automatically by test scripts during a run."
-    },
-    {
-      "key": "candidate_version",
-      "value": "",
-      "description": "Set automatically by test scripts during a run."
+      "description": "Set by test scripts at runtime."
     },
     {
       "key": "candidate_email",
       "value": "",
-      "description": "Set automatically by test scripts during a run."
+      "description": "Set by test scripts at runtime."
     },
     {
       "key": "candidate_email_upper",
       "value": "",
-      "description": "Set automatically by test scripts during a run."
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "recruiter_token",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "recruiter_refresh_token",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "old_refresh_token",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "recruiter_id",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "candidate_token",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "candidate_refresh_token",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "job_id",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "job_version",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "tmp_job_id",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "candidate_id",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "candidate_version",
+      "value": "",
+      "description": "Set by test scripts at runtime."
     }
   ],
   "item": [
     {
       "name": "0. Health",
+      "auth": {
+        "type": "noauth"
+      },
       "item": [
         {
-          "name": "job-service healthz",
+          "name": "Gateway healthz",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/healthz",
+              "raw": "{{base_url}}/healthz",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "healthz"
@@ -121,68 +136,14 @@
           ]
         },
         {
-          "name": "job-service readyz (DB ping)",
+          "name": "Gateway readyz (JWKS loaded)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/readyz",
+              "raw": "{{base_url}}/readyz",
               "host": [
-                "{{job_base_url}}"
-              ],
-              "path": [
-                "readyz"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "candidate-service healthz",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{candidate_base_url}}/healthz",
-              "host": [
-                "{{candidate_base_url}}"
-              ],
-              "path": [
-                "healthz"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "candidate-service readyz (DB ping)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{candidate_base_url}}/readyz",
-              "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "readyz"
@@ -204,9 +165,733 @@
       ]
     },
     {
-      "name": "1. Job flow (recruiter)",
-      "description": "Run top to bottom. Each request saves job_id / job_version for the next one.",
+      "name": "1. Auth (sign-up, login, tokens)",
+      "description": "Creates a recruiter and a candidate account (new emails each run) and saves their access tokens into recruiter_token / candidate_token. Run this folder first.",
+      "auth": {
+        "type": "noauth"
+      },
       "item": [
+        {
+          "name": "Register recruiter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{recruiter_email}}\",\n  \"password\": \"{{password}}\",\n  \"full_name\": \"Alice Recruiter\",\n  \"role\": \"recruiter\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"recruiter_email\", `alice+${Date.now()}@example.com`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"password hash never returned\", () => pm.expect(pm.response.json()).to.not.have.property(\"password_hash\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register candidate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{candidate_email}}\",\n  \"password\": \"{{password}}\",\n  \"full_name\": \"Ada Lovelace\",\n  \"role\": \"candidate\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"candidate_email\", `ada+${Date.now()}@example.com`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register same email (upper case) -> 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{candidate_email_upper}}\",\n  \"password\": \"{{password}}\",\n  \"full_name\": \"Someone Else\",\n  \"role\": \"candidate\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"candidate_email_upper\", pm.collectionVariables.get(\"candidate_email\").toUpperCase());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login with wrong password -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{recruiter_email}}\",\n  \"password\": \"wrong-password\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Same message as for an unknown email, so nobody can probe which emails exist."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login recruiter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{recruiter_email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"recruiter_token\", pm.response.json().access_token);",
+                  "pm.collectionVariables.set(\"recruiter_refresh_token\", pm.response.json().refresh_token);",
+                  "pm.collectionVariables.set(\"recruiter_id\", pm.response.json().user.id);",
+                  "pm.test(\"15 min access token\", () => pm.expect(pm.response.json().expires_in).to.eql(900));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login candidate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{candidate_email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"candidate_token\", pm.response.json().access_token);",
+                  "pm.collectionVariables.set(\"candidate_refresh_token\", pm.response.json().refresh_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Who am I (recruiter)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiter_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"role is recruiter\", () => pm.expect(pm.response.json().role).to.eql(\"recruiter\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Who am I without token -> 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh recruiter session (rotation)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{recruiter_refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Returns a new pair. The old refresh token is now used up."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"old_refresh_token\", pm.collectionVariables.get(\"recruiter_refresh_token\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"recruiter_token\", pm.response.json().access_token);",
+                  "pm.collectionVariables.set(\"recruiter_refresh_token\", pm.response.json().refresh_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reuse old refresh token -> 401 (session revoked)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{old_refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Reusing a rotated token looks like theft, so the whole session (token family) is revoked."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Newest refresh token is revoked too -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{recruiter_refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "The recruiter's ACCESS token still works until it expires (15 min), so the next folders still run."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout candidate session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/logout",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{candidate_refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh after logout -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{candidate_refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Job flow (recruiter)",
+      "description": "Requests run as the recruiter (folder auth: recruiter_token) unless the name says otherwise.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{recruiter_token}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Create job without token -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/jobs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "jobs"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Senior Go Engineer\",\n  \"description\": \"Build scalable recruitment workflows in Go with Postgres, Kafka and Temporal.\",\n  \"department\": \"Engineering\",\n  \"location\": \"Islamabad\",\n  \"employment_type\": \"full_time\",\n  \"work_mode\": \"hybrid\",\n  \"experience_min\": 4,\n  \"experience_max\": 8,\n  \"salary_min\": 300000,\n  \"salary_max\": 500000,\n  \"currency\": \"PKR\",\n  \"requirements\": [\n    {\n      \"type\": \"skill\",\n      \"value\": \"Go\"\n    },\n    {\n      \"type\": \"skill\",\n      \"value\": \"PostgreSQL\"\n    },\n    {\n      \"type\": \"qualification\",\n      \"value\": \"BS Computer Science\",\n      \"is_mandatory\": false\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Rejected by the gateway before it reaches job-service."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create job as candidate -> 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/jobs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "jobs"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Senior Go Engineer\",\n  \"description\": \"Build scalable recruitment workflows in Go with Postgres, Kafka and Temporal.\",\n  \"department\": \"Engineering\",\n  \"location\": \"Islamabad\",\n  \"employment_type\": \"full_time\",\n  \"work_mode\": \"hybrid\",\n  \"experience_min\": 4,\n  \"experience_max\": 8,\n  \"salary_min\": 300000,\n  \"salary_max\": 500000,\n  \"currency\": \"PKR\",\n  \"requirements\": [\n    {\n      \"type\": \"skill\",\n      \"value\": \"Go\"\n    },\n    {\n      \"type\": \"skill\",\n      \"value\": \"PostgreSQL\"\n    },\n    {\n      \"type\": \"qualification\",\n      \"value\": \"BS Computer Science\",\n      \"is_mandatory\": false\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidate_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Valid token, wrong role."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
         {
           "name": "Create draft job",
           "request": {
@@ -218,9 +903,9 @@
               }
             ],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs",
+              "raw": "{{base_url}}/api/v1/jobs",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -230,7 +915,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"recruiter_id\": \"{{recruiter_id}}\",\n  \"title\": \"Senior Go Engineer\",\n  \"description\": \"Build scalable recruitment workflows in Go with Postgres, Kafka and Temporal.\",\n  \"department\": \"Engineering\",\n  \"location\": \"Islamabad\",\n  \"employment_type\": \"full_time\",\n  \"work_mode\": \"hybrid\",\n  \"experience_min\": 4,\n  \"experience_max\": 8,\n  \"salary_min\": 300000,\n  \"salary_max\": 500000,\n  \"currency\": \"PKR\",\n  \"requirements\": [\n    {\n      \"type\": \"skill\",\n      \"value\": \"Go\"\n    },\n    {\n      \"type\": \"skill\",\n      \"value\": \"PostgreSQL\"\n    },\n    {\n      \"type\": \"qualification\",\n      \"value\": \"BS Computer Science\",\n      \"is_mandatory\": false\n    }\n  ]\n}",
+              "raw": "{\n  \"title\": \"Senior Go Engineer\",\n  \"description\": \"Build scalable recruitment workflows in Go with Postgres, Kafka and Temporal.\",\n  \"department\": \"Engineering\",\n  \"location\": \"Islamabad\",\n  \"employment_type\": \"full_time\",\n  \"work_mode\": \"hybrid\",\n  \"experience_min\": 4,\n  \"experience_max\": 8,\n  \"salary_min\": 300000,\n  \"salary_max\": 500000,\n  \"currency\": \"PKR\",\n  \"requirements\": [\n    {\n      \"type\": \"skill\",\n      \"value\": \"Go\"\n    },\n    {\n      \"type\": \"skill\",\n      \"value\": \"PostgreSQL\"\n    },\n    {\n      \"type\": \"qualification\",\n      \"value\": \"BS Computer Science\",\n      \"is_mandatory\": false\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -247,8 +932,43 @@
                   "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
                   "const j = pm.response.json();",
                   "pm.test(\"status is draft\", () => pm.expect(j.status).to.eql(\"draft\"));",
-                  "pm.collectionVariables.set(\"job_id\", j.id);",
+                  "pm.test(\"owner is the caller\", () => pm.expect(j.recruiter_id).to.eql(pm.collectionVariables.get(\"recruiter_id\")));",
+                  "pm.collectionVariables.set(\"job_id\", pm.response.json().id);",
                   "pm.collectionVariables.set(\"job_version\", pm.response.json().version);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get draft anonymously -> 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "jobs",
+                "{{job_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Drafts are visible to their owner only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 404\", () => pm.response.to.have.status(404));"
                 ]
               }
             }
@@ -260,9 +980,9 @@
             "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}/publish",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}/publish",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -298,9 +1018,9 @@
               }
             ],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}/stages",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}/stages",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -344,9 +1064,9 @@
               }
             ],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}/requirements",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}/requirements",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -385,9 +1105,9 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -421,9 +1141,9 @@
               }
             ],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -467,9 +1187,9 @@
               }
             ],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -507,9 +1227,9 @@
             "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}/publish",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}/publish",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -535,14 +1255,14 @@
           ]
         },
         {
-          "name": "List published jobs (candidate view)",
+          "name": "Browse published jobs anonymously",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs?status=published&q=go&location=islamabad&limit=10&offset=0",
+              "raw": "{{base_url}}/api/v1/jobs?q=go&location=islamabad&limit=10&offset=0",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -550,10 +1270,6 @@
                 "jobs"
               ],
               "query": [
-                {
-                  "key": "status",
-                  "value": "published"
-                },
                 {
                   "key": "q",
                   "value": "go"
@@ -571,7 +1287,11 @@
                   "value": "0"
                 }
               ]
-            }
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Public route: no token. Anonymous visitors only ever see published jobs."
           },
           "event": [
             {
@@ -580,7 +1300,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
-                  "pm.test(\"contains our job\", () => pm.expect(pm.response.json().items.map(i => i.id)).to.include(pm.collectionVariables.get(\"job_id\")));"
+                  "pm.test(\"contains our job\", () => pm.expect(pm.response.json().items.map(i => i.id)).to.include(pm.collectionVariables.get(\"job_id\")));",
+                  "pm.test(\"only published\", () => pm.response.json().items.forEach(i => pm.expect(i.status).to.eql(\"published\")));"
                 ]
               }
             }
@@ -592,9 +1313,9 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}/audit",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}/audit",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -612,7 +1333,49 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
-                  "pm.test(\"has audit rows\", () => pm.expect(pm.response.json().items.length).to.be.above(0));"
+                  "pm.test(\"has audit rows\", () => pm.expect(pm.response.json().items.length).to.be.above(0));",
+                  "pm.test(\"actor is the recruiter\", () => pm.expect(pm.response.json().items[0].actor_id).to.eql(pm.collectionVariables.get(\"recruiter_id\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audit trail as candidate -> 403",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}/audit",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "jobs",
+                "{{job_id}}",
+                "audit"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidate_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", () => pm.response.to.have.status(403));"
                 ]
               }
             }
@@ -624,9 +1387,9 @@
             "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}/close",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}/close",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -656,9 +1419,9 @@
             "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{job_id}}/archive",
+              "raw": "{{base_url}}/api/v1/jobs/{{job_id}}/archive",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -693,9 +1456,9 @@
               }
             ],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs",
+              "raw": "{{base_url}}/api/v1/jobs",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -737,9 +1500,9 @@
               }
             ],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs",
+              "raw": "{{base_url}}/api/v1/jobs",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -749,7 +1512,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"recruiter_id\": \"{{recruiter_id}}\",\n  \"title\": \"Throwaway job\",\n  \"description\": \"Build scalable recruitment workflows in Go with Postgres, Kafka and Temporal.\",\n  \"department\": \"Engineering\",\n  \"location\": \"Islamabad\",\n  \"employment_type\": \"full_time\",\n  \"work_mode\": \"hybrid\",\n  \"experience_min\": 4,\n  \"experience_max\": 8,\n  \"salary_min\": 300000,\n  \"salary_max\": 500000,\n  \"currency\": \"PKR\",\n  \"requirements\": [\n    {\n      \"type\": \"skill\",\n      \"value\": \"Go\"\n    },\n    {\n      \"type\": \"skill\",\n      \"value\": \"PostgreSQL\"\n    },\n    {\n      \"type\": \"qualification\",\n      \"value\": \"BS Computer Science\",\n      \"is_mandatory\": false\n    }\n  ]\n}",
+              "raw": "{\n  \"title\": \"Throwaway job\",\n  \"description\": \"Build scalable recruitment workflows in Go with Postgres, Kafka and Temporal.\",\n  \"department\": \"Engineering\",\n  \"location\": \"Islamabad\",\n  \"employment_type\": \"full_time\",\n  \"work_mode\": \"hybrid\",\n  \"experience_min\": 4,\n  \"experience_max\": 8,\n  \"salary_min\": 300000,\n  \"salary_max\": 500000,\n  \"currency\": \"PKR\",\n  \"requirements\": [\n    {\n      \"type\": \"skill\",\n      \"value\": \"Go\"\n    },\n    {\n      \"type\": \"skill\",\n      \"value\": \"PostgreSQL\"\n    },\n    {\n      \"type\": \"qualification\",\n      \"value\": \"BS Computer Science\",\n      \"is_mandatory\": false\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -776,9 +1539,9 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{tmp_job_id}}",
+              "raw": "{{base_url}}/api/v1/jobs/{{tmp_job_id}}",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -806,9 +1569,9 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{job_base_url}}/api/v1/jobs/{{tmp_job_id}}",
+              "raw": "{{base_url}}/api/v1/jobs/{{tmp_job_id}}",
               "host": [
-                "{{job_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -833,11 +1596,21 @@
       ]
     },
     {
-      "name": "2. Candidate flow",
-      "description": "Run top to bottom. Register picks a unique email each run, so re-runs don't hit 409.",
+      "name": "3. Candidate flow",
+      "description": "Requests run as the candidate (folder auth: candidate_token) unless the name says recruiter.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{candidate_token}}",
+            "type": "string"
+          }
+        ]
+      },
       "item": [
         {
-          "name": "Register candidate",
+          "name": "Create profile as recruiter -> 403",
           "request": {
             "method": "POST",
             "header": [
@@ -847,9 +1620,62 @@
               }
             ],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates",
+              "raw": "{{base_url}}/api/v1/candidates",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "candidates"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{recruiter_email}}\",\n  \"full_name\": \"Alice Recruiter\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiter_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create candidate profile",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/candidates",
+              "host": [
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -869,30 +1695,21 @@
           },
           "event": [
             {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.collectionVariables.set(\"candidate_email\", `ada+${Date.now()}@example.com`);"
-                ]
-              }
-            },
-            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
-                  "const c = pm.response.json();",
-                  "pm.collectionVariables.set(\"candidate_id\", c.id);",
-                  "pm.collectionVariables.set(\"candidate_version\", pm.response.json().version);"
+                  "pm.collectionVariables.set(\"candidate_id\", pm.response.json().id);",
+                  "pm.collectionVariables.set(\"candidate_version\", pm.response.json().version);",
+                  "pm.test(\"linked to the account\", () => pm.expect(pm.response.json().user_id).to.be.a(\"string\"));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Register same email (upper case) -> 409",
+          "name": "Second profile for same account -> 409",
           "request": {
             "method": "POST",
             "header": [
@@ -902,9 +1719,9 @@
               }
             ],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates",
+              "raw": "{{base_url}}/api/v1/candidates",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -914,24 +1731,16 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{candidate_email_upper}}\",\n  \"full_name\": \"Someone Else\"\n}",
+              "raw": "{\n  \"email\": \"other-{{candidate_email}}\",\n  \"full_name\": \"Ada Again\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": "One profile per account (unique index on user_id)."
           },
           "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.collectionVariables.set(\"candidate_email_upper\", pm.collectionVariables.get(\"candidate_email\").toUpperCase());"
-                ]
-              }
-            },
             {
               "listen": "test",
               "script": {
@@ -954,9 +1763,9 @@
               }
             ],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}/experiences",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}/experiences",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1000,9 +1809,9 @@
               }
             ],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}/educations",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}/educations",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1046,9 +1855,9 @@
               }
             ],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}/skills",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}/skills",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1082,14 +1891,70 @@
           ]
         },
         {
-          "name": "Get candidate",
+          "name": "Recruiter edits the profile -> 403",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}/skills",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "candidates",
+                "{{candidate_id}}",
+                "skills"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"skills\": [\n    {\n      \"name\": \"Cobol\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiter_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Recruiters can read profiles, never change them."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get candidate (owner)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1123,9 +1988,9 @@
               }
             ],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1168,9 +2033,9 @@
               }
             ],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1207,9 +2072,9 @@
             "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}/resume",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}/resume",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1250,9 +2115,9 @@
             "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}/resume",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}/resume",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1287,21 +2152,25 @@
           ]
         },
         {
-          "name": "Download latest resume",
+          "name": "Search candidates as candidate -> 403",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}/resume",
+              "raw": "{{base_url}}/api/v1/candidates?skill=go",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
                 "v1",
-                "candidates",
-                "{{candidate_id}}",
-                "resume"
+                "candidates"
+              ],
+              "query": [
+                {
+                  "key": "skill",
+                  "value": "go"
+                }
               ]
             }
           },
@@ -1311,22 +2180,21 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
-                  "pm.test(\"pdf content type\", () => pm.response.to.have.header(\"Content-Type\", \"application/pdf\"));"
+                  "pm.test(\"status 403\", () => pm.response.to.have.status(403));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Search candidates",
+          "name": "Search candidates (recruiter)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates?skill=go&location=lahore&q=backend&limit=20",
+              "raw": "{{base_url}}/api/v1/candidates?skill=go&location=lahore&q=backend&limit=20",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1351,6 +2219,16 @@
                   "value": "20"
                 }
               ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiter_token}}",
+                  "type": "string"
+                }
+              ]
             }
           },
           "event": [
@@ -1367,14 +2245,96 @@
           ]
         },
         {
+          "name": "Get candidate (recruiter)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "candidates",
+                "{{candidate_id}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiter_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download resume (recruiter)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}/resume",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "candidates",
+                "{{candidate_id}}",
+                "resume"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiter_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"pdf content type\", () => pm.response.to.have.header(\"Content-Type\", \"application/pdf\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Delete candidate (soft delete)",
           "request": {
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",
@@ -1402,9 +2362,9 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{candidate_base_url}}/api/v1/candidates/{{candidate_id}}",
+              "raw": "{{base_url}}/api/v1/candidates/{{candidate_id}}",
               "host": [
-                "{{candidate_base_url}}"
+                "{{base_url}}"
               ],
               "path": [
                 "api",

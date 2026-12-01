@@ -32,6 +32,23 @@ func RequireUser(v *Verifier, roles ...Role) gin.HandlerFunc {
 	}
 }
 
+// OptionalUser is for routes anonymous visitors may call (e.g. browsing
+// published jobs). No Authorization header: the request continues without
+// claims. A header that is present but invalid is still rejected with 401, so a
+// client with an expired token learns it must refresh instead of silently
+// getting the anonymous view.
+func OptionalUser(v *Verifier) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetHeader("Authorization") == "" {
+			c.Next()
+			return
+		}
+		if _, ok := authenticate(c, v, AudienceAPI, KindUser); ok {
+			c.Next()
+		}
+	}
+}
+
 // RequireService is the policy for /internal/v1 routes: a valid service token
 // whose audience is this service and that grants every listed scope.
 func RequireService(v *Verifier, audience string, scopes ...string) gin.HandlerFunc {
