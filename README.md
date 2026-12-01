@@ -70,6 +70,32 @@ curl localhost:8082/readyz
 
 Then open [api/jobs.http](api/jobs.http) and [api/candidates.http](api/candidates.http) and run the requests top to bottom.
 
+### Postman collection
+
+[api/postman/](api/postman/) holds a collection that walks the complete Week 1 flow: health checks, the job lifecycle (draft, publish rules, optimistic locking, publish, close, archive, delete) and the candidate flow (register, duplicate email, profile sections, resume upload and download, search, delete). Every request has test assertions.
+
+1. Import `smarthire.postman_collection.json` and `smarthire-local.postman_environment.json` into Postman, and select the **SmartHire Local** environment.
+2. Start the stack with `make up`.
+3. Run the collection with the Runner, or click through each folder top to bottom.
+
+Environment variables:
+
+| Variable | Default | Used for |
+|----------|---------|----------|
+| `job_base_url` | `http://localhost:8081` | job-service requests |
+| `candidate_base_url` | `http://localhost:8082` | candidate-service requests |
+| `auth_token` | empty | sent as `Authorization: Bearer {{auth_token}}` on every request. Week 1 services ignore it; it is wired for when auth-service lands. |
+| `user_id` | `recruiter-alice` | sent as `X-User-ID` (the actor recorded in audit logs) |
+| `recruiter_id` | fixed UUID | `recruiter_id` in job bodies |
+
+The collection also carries these as collection-variable defaults, so it works without the environment. A selected environment overrides them, which is how you point it at another host later.
+
+IDs and versions created during a run (`job_id`, `job_version`, `candidate_id`, ...) are collection variables set by the test scripts. Each run registers a new candidate email, so the collection can be run repeatedly.
+
+The resume upload uses `api/postman/files/sample-cv.pdf`. If Postman shows the file as missing, set **Settings > General > Working directory** to the repository root, or select the file again in the request's Body tab.
+
+From the command line (needs Node.js): `make api-test` runs the same collection with Newman.
+
 **Run a service on the host** (faster edit-run loop): `make db`, then `make run-jobs` or `make run-candidates`. Default config targets `localhost:5432`.
 
 ### Configuration (env vars)

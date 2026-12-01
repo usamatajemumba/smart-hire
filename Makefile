@@ -36,6 +36,11 @@ psql-jobs: ## Open psql on the jobs database
 psql-candidates: ## Open psql on the candidates database
 	docker compose exec postgres psql -U smarthire -d smarthire_candidates
 
+.PHONY: api-test
+api-test: ## Run the Postman collection against the running stack (needs Node; uses npx newman)
+	npx --yes newman@6 run api/postman/smarthire.postman_collection.json \
+		-e api/postman/smarthire-local.postman_environment.json --working-dir .
+
 ## ---------- Go (run on host) ----------
 .PHONY: build
 build: ## Build all service binaries into ./bin
