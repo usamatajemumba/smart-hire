@@ -56,13 +56,14 @@ Ownership rules shown above:
 
 ```mermaid
 flowchart TB
-    CL["Clients"] --> GW["API gateway (optional)<br/>+ JWT check"]
+    CL["Clients"] --> GW["api-gateway :8080<br/>routing · JWT check (JWKS)<br/>rate limit"]
 
     GW --> AUTH["auth-service"]
     GW --> JS["job-service"]
     GW --> CS["candidate-service"]
     GW --> AS["application-service"]
 
+    GW -.->|"fetch + cache JWKS"| AUTH
     AUTH --> ADB[("auth DB<br/>Postgres")]
     JS --> JDB[("jobs DB<br/>Postgres")]
     CS --> CDB[("candidates DB<br/>Postgres")]
@@ -92,6 +93,8 @@ Every service keeps its own database. Data from other services arrives only thro
 
 Planned additions:
 
+- **api-gateway** (Week 2): single public entry point. Routes by path, verifies user JWTs locally with auth-service's JWKS, enforces the public-route allowlist, rate-limits. See ADR 0005.
+- **auth-service** (Week 2): register, login, refresh, logout; issues RS256 access tokens, rotating refresh tokens, and client-credentials service tokens. Not in the request path. See ADR 0005.
 - **application-service** (Week 2): candidate applications, duplicate and eligibility rules, application tracking. It needs data from both services above. It will get that data through APIs or events, never through their databases.
 - **publishing worker** (Week 2): Temporal worker that runs the job publishing workflow.
 - **notification and analytics workers** (Week 3): Kafka consumers.
@@ -291,4 +294,4 @@ Week 1 needs none: each service answers only from its own data. From Week 2, the
 | Kafka events (Week 3) | anything that can lag: analytics, notifications, cache, search index | idempotent consumers, Schema Registry for contracts |
 | Temporal activities (Week 2) | multi-step flows such as publishing and the application pipeline | automatic retries, durable state |
 
-Once auth exists, internal calls carry a service identity (e.g. a service JWT from the client-credentials flow), so not every container on the network can call internal endpoints.
+Internal calls go to `/internal/v1/*` routes, which the gateway never exposes. The caller attaches a service JWT from the client-credentials flow (`sub=svc:<name>`, `aud`, `scope`), and the target checks it with `pkg/auth`'s `RequireService` policy. Not every container on the network can call internal endpoints. Details: ADR 0005.
