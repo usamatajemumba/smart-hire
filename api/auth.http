@@ -1,0 +1,76 @@
+### SmartHire auth-service samples.
+### Run with the VS Code "REST Client" extension or JetBrains HTTP Client.
+### Requests are ordered: run them top to bottom. Responses feed later requests.
+### Change the email before re-running register (emails are unique).
+
+@auth = http://localhost:8083
+
+### Health
+GET {{auth}}/readyz
+
+### Public signing keys (the gateway and services verify tokens with these)
+GET {{auth}}/.well-known/jwks.json
+
+### 1. Register a recruiter (201). Same email again -> 409.
+POST {{auth}}/api/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "alice@example.com",
+  "password": "correct-horse",
+  "full_name": "Alice Recruiter",
+  "role": "recruiter"
+}
+
+### 2. Login -> access_token (15 min) + refresh_token (7 days)
+# @name login
+POST {{auth}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "alice@example.com",
+  "password": "correct-horse"
+}
+
+### 3. Who am I (needs the access token)
+GET {{auth}}/api/v1/auth/me
+Authorization: Bearer {{login.response.body.access_token}}
+
+### 4. Refresh: returns a NEW pair; the old refresh token stops working
+# @name refresh
+POST {{auth}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{ "refresh_token": "{{login.response.body.refresh_token}}" }
+
+### 5. Reuse the OLD refresh token -> 401 and the whole session is revoked
+POST {{auth}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{ "refresh_token": "{{login.response.body.refresh_token}}" }
+
+### 6. So the newest one is dead too -> 401 (log in again)
+POST {{auth}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{ "refresh_token": "{{refresh.response.body.refresh_token}}" }
+
+### 7. Logout (204, idempotent). Run login again first to get a live token.
+POST {{auth}}/api/v1/auth/logout
+Content-Type: application/json
+
+{ "refresh_token": "{{login.response.body.refresh_token}}" }
+
+### 8. Service token (client credentials). Internal: the gateway never routes /oauth/token.
+POST {{auth}}/oauth/token
+Authorization: Basic application-service dev-application-service-secret
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&audience=job-service&scope=jobs:read
+
+### 9. Audience the client may not call -> 403
+POST {{auth}}/oauth/token
+Authorization: Basic application-service dev-application-service-secret
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&audience=auth-service

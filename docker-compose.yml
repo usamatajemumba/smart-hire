@@ -1,4 +1,4 @@
-# Local development environment for SmartHire (Week 1).
+# Local development environment for SmartHire.
 # Start: `make up`   Stop: `make down`   Wipe data: `make reset`
 # Credentials below are local-only defaults; override them via a git-ignored .env file.
 
@@ -29,13 +29,29 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./deployments/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
-      # Checks the last DB created by init.sql, so "healthy" means init finished.
-      test: ["CMD", "pg_isready", "-U", "smarthire", "-d", "smarthire_candidates"]
+      # TCP (-h 127.0.0.1), not the unix socket: during first-start init the
+      # entrypoint runs a temporary socket-only server that must not count as ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "smarthire"]
       interval: 3s
       timeout: 3s
       retries: 20
+
+  # One-shot job: creates any missing per-service database, then exits 0.
+  # Services wait for it with `service_completed_successfully`.
+  postgres-init:
+    image: postgres:17-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-smarthire}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-smarthire}
+    volumes:
+      - ./deployments/postgres/init.sql:/init.sql:ro
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-f", "/init.sql"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   job-service:
     build:
@@ -50,8 +66,8 @@ services:
     ports:
       - "${JOB_SERVICE_PORT:-8081}:8081"
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck: *service-healthcheck
 
@@ -71,11 +87,43 @@ services:
     volumes:
       - resumes:/data/resumes
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck: *service-healthcheck
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: deployments/docker/Dockerfile
+      args:
+        SERVICE: auth-service
+    environment:
+      <<: *service-env
+      DB_NAME: smarthire_auth
+      HTTP_ADDR: ":8083"
+      # Generated on first start and kept in the authkeys volume, so restarts
+      # keep the same key and issued tokens stay valid. Local dev only.
+      JWT_PRIVATE_KEY_FILE: /data/keys/jwt-private.pem
+      JWT_GENERATE_KEY: "true"
+      # Services allowed to get client-credentials tokens (ADR 0005).
+      # Dev secret only; override APPLICATION_SERVICE_CLIENT_SECRET in .env.
+      SERVICE_CLIENTS: >-
+        [{"id":"application-service",
+          "secret":"${APPLICATION_SERVICE_CLIENT_SECRET:-dev-application-service-secret}",
+          "audiences":["job-service","candidate-service"],
+          "scopes":["jobs:read","candidates:read"]}]
+    ports:
+      - "${AUTH_SERVICE_PORT:-8083}:8083"
+    volumes:
+      - authkeys:/data/keys
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck: *service-healthcheck
 
 volumes:
   pgdata:
   resumes:
+  authkeys:
