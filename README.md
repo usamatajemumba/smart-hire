@@ -84,7 +84,7 @@ Then open [api/auth.http](api/auth.http), [api/jobs.http](api/jobs.http) and [ap
 
 ### Postman collection
 
-[api/postman/](api/postman/) holds a collection that walks the complete flow through the gateway: health checks, auth (sign-up, login, refresh rotation, reuse detection, logout), the job lifecycle (draft, publish rules, optimistic locking, publish, close, archive, delete) and the candidate flow (profile, profile sections, resume upload and download, search, delete). It also checks the 401 and 403 cases (no token, wrong role, not the owner). Every request has test assertions.
+[api/postman/](api/postman/) holds a collection that walks the complete flow through the gateway: health checks, auth (sign-up, login, refresh rotation, reuse detection, logout), the job lifecycle (draft, publish rules, optimistic locking, publish, close, archive, delete) and the candidate flow (profile, profile sections, resume upload and download, search, delete). It also checks the 401 and 403 cases (no token, wrong role, not the owner). Folder 4 goes straight to the services to show the internal side: the JWKS, client-credentials service tokens, and that bypassing the gateway still needs a token. Every request has test assertions.
 
 1. Import `smarthire.postman_collection.json` and `smarthire-local.postman_environment.json` into Postman, and select the **SmartHire Local** environment.
 2. Start the stack with `make up`.
@@ -96,6 +96,8 @@ Environment variables:
 |----------|---------|----------|
 | `base_url` | `http://localhost:8080` | the API gateway; every request goes through it |
 | `password` | `correct-horse` | password of the accounts folder 1 creates |
+| `auth_service_url` / `job_service_url` | `http://localhost:8083` / `:8081` | direct service calls in folder 4 only |
+| `service_client_id` / `service_client_secret` | `application-service` / dev secret | client-credentials login in folder 4 (matches `docker-compose.yml`) |
 
 The collection also carries these as collection-variable defaults, so it works without the environment.
 

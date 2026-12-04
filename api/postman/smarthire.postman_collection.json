@@ -31,6 +31,31 @@
       "description": "Password for the accounts folder 1 creates."
     },
     {
+      "key": "auth_service_url",
+      "value": "http://localhost:8083",
+      "description": "auth-service, direct (folder 4 only)."
+    },
+    {
+      "key": "job_service_url",
+      "value": "http://localhost:8081",
+      "description": "job-service, direct (folder 4 only)."
+    },
+    {
+      "key": "service_client_id",
+      "value": "application-service",
+      "description": "Client-credentials id (folder 4)."
+    },
+    {
+      "key": "service_client_secret",
+      "value": "dev-application-service-secret",
+      "description": "Local dev secret from docker-compose.yml."
+    },
+    {
+      "key": "wrong_secret",
+      "value": "not-the-secret",
+      "description": "Used to show a 401."
+    },
+    {
       "key": "recruiter_email",
       "value": "",
       "description": "Set by test scripts at runtime."
@@ -97,6 +122,11 @@
     },
     {
       "key": "candidate_version",
+      "value": "",
+      "description": "Set by test scripts at runtime."
+    },
+    {
+      "key": "service_token",
       "value": "",
       "description": "Set by test scripts at runtime."
     }
@@ -2373,6 +2403,387 @@
                 "{{candidate_id}}"
               ]
             }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Internal: keys, service tokens, gateway bypass",
+      "description": "These requests go straight to the services (auth_service_url, job_service_url), not through the gateway, because the gateway never routes /oauth or /.well-known. In production these ports are not reachable from outside the cluster.",
+      "auth": {
+        "type": "noauth"
+      },
+      "item": [
+        {
+          "name": "JWKS: public signing keys",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{auth_service_url}}/.well-known/jwks.json",
+              "host": [
+                "{{auth_service_url}}"
+              ],
+              "path": [
+                ".well-known",
+                "jwks.json"
+              ]
+            },
+            "description": "The gateway and services fetch this to verify tokens. Public keys only: safe to share."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const k = pm.response.json().keys[0];",
+                  "pm.test(\"RS256 signing key\", () => { pm.expect(k.alg).to.eql(\"RS256\"); pm.expect(k.kty).to.eql(\"RSA\"); });",
+                  "pm.test(\"kid matches the recruiter token header\", () => {",
+                  "  const header = JSON.parse(atob(pm.collectionVariables.get(\"recruiter_token\").split(\".\")[0].replace(/-/g, \"+\").replace(/_/g, \"/\")));",
+                  "  pm.expect(header.kid).to.eql(k.kid);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Service token (client credentials)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{auth_service_url}}/oauth/token",
+              "host": [
+                "{{auth_service_url}}"
+              ],
+              "path": [
+                "oauth",
+                "token"
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "client_credentials",
+                  "type": "text"
+                },
+                {
+                  "key": "audience",
+                  "value": "job-service",
+                  "type": "text"
+                },
+                {
+                  "key": "scope",
+                  "value": "jobs:read",
+                  "type": "text"
+                }
+              ]
+            },
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{service_client_id}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{service_client_secret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "application-service will call job-service with a token like this (Week 2, step 6)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"service_token\", pm.response.json().access_token);",
+                  "pm.test(\"scope granted\", () => pm.expect(pm.response.json().scope).to.eql(\"jobs:read\"));",
+                  "pm.test(\"token responses are not cached\", () => pm.response.to.have.header(\"Cache-Control\", \"no-store\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Service token with wrong secret -> 401",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{auth_service_url}}/oauth/token",
+              "host": [
+                "{{auth_service_url}}"
+              ],
+              "path": [
+                "oauth",
+                "token"
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "client_credentials",
+                  "type": "text"
+                },
+                {
+                  "key": "audience",
+                  "value": "job-service",
+                  "type": "text"
+                }
+              ]
+            },
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{service_client_id}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{wrong_secret}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Service token for a service it may not call -> 403",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{auth_service_url}}/oauth/token",
+              "host": [
+                "{{auth_service_url}}"
+              ],
+              "path": [
+                "oauth",
+                "token"
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "client_credentials",
+                  "type": "text"
+                },
+                {
+                  "key": "audience",
+                  "value": "auth-service",
+                  "type": "text"
+                }
+              ]
+            },
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{service_client_id}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{service_client_secret}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Service token used as a user token -> 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/candidates",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "candidates"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{service_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Through the gateway: service tokens have kind=service and the wrong audience, so user routes reject them."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bypass the gateway without a token -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{job_service_url}}/api/v1/jobs",
+              "host": [
+                "{{job_service_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "jobs"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Senior Go Engineer\",\n  \"description\": \"Build scalable recruitment workflows in Go with Postgres, Kafka and Temporal.\",\n  \"department\": \"Engineering\",\n  \"location\": \"Islamabad\",\n  \"employment_type\": \"full_time\",\n  \"work_mode\": \"hybrid\",\n  \"experience_min\": 4,\n  \"experience_max\": 8,\n  \"salary_min\": 300000,\n  \"salary_max\": 500000,\n  \"currency\": \"PKR\",\n  \"requirements\": [\n    {\n      \"type\": \"skill\",\n      \"value\": \"Go\"\n    },\n    {\n      \"type\": \"skill\",\n      \"value\": \"PostgreSQL\"\n    },\n    {\n      \"type\": \"qualification\",\n      \"value\": \"BS Computer Science\",\n      \"is_mandatory\": false\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Straight to job-service on :8081. The service verifies tokens itself (defense in depth)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bypass the gateway with a forged X-User-ID -> 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{job_service_url}}/api/v1/jobs/{{job_id}}/audit",
+              "host": [
+                "{{job_service_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "jobs",
+                "{{job_id}}",
+                "audit"
+              ]
+            },
+            "description": "Headers prove nothing; only a signed token does."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.request.headers.upsert({ key: \"X-User-ID\", value: pm.collectionVariables.get(\"recruiter_id\") });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "/oauth/token through the gateway -> 404",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/oauth/token",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "oauth",
+                "token"
+              ]
+            },
+            "description": "Internal endpoints are not routed by the gateway."
           },
           "event": [
             {
