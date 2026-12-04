@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/usamatajemumba/smart-hire/pkg/auth"
 	"github.com/usamatajemumba/smart-hire/pkg/config"
 	"github.com/usamatajemumba/smart-hire/pkg/database"
 	"github.com/usamatajemumba/smart-hire/pkg/logger"
@@ -61,7 +62,9 @@ func run(addr string, log *slog.Logger) error {
 	}
 
 	svc := service.New(repository.New(db), blobs)
-	h := handler.New(svc)
+	verifier := auth.NewVerifier(auth.NewRemoteKeys(
+		config.String("JWKS_URL", "http://localhost:8083/.well-known/jwks.json")))
+	h := handler.New(svc, verifier)
 
 	gin.SetMode(config.String("GIN_MODE", gin.ReleaseMode))
 	r := gin.New()

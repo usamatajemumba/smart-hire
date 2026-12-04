@@ -147,4 +147,9 @@ type JobFilter struct {
 	RecruiterID *uuid.UUID
 	Location    string
 	Query       string // free-text match on title/description
+
+	// Visibility, set by the service from the caller's identity, never from
+	// query parameters.
+	PublishedOnly bool       // anonymous visitors and candidates
+	VisibleTo     *uuid.UUID // recruiter: published jobs OR jobs they own
 }

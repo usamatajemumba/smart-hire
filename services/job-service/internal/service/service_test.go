@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/usamatajemumba/smart-hire/pkg/apperr"
+	"github.com/usamatajemumba/smart-hire/pkg/auth"
 	"github.com/usamatajemumba/smart-hire/services/job-service/internal/domain"
 	"github.com/usamatajemumba/smart-hire/services/job-service/internal/repository"
 )
@@ -17,9 +18,10 @@ import (
 // calls fn), which is enough to test business rules; SQL behaviour is covered
 // by the end-to-end checks against real Postgres.
 type fakeRepo struct {
-	mu    sync.Mutex
-	jobs  map[uuid.UUID]*domain.Job
-	audit []domain.AuditLog
+	mu         sync.Mutex
+	jobs       map[uuid.UUID]*domain.Job
+	audit      []domain.AuditLog
+	lastFilter domain.JobFilter
 }
 
 func newFakeRepo() *fakeRepo { return &fakeRepo{jobs: map[uuid.UUID]*domain.Job{}} }
@@ -48,6 +50,7 @@ func (f *fakeRepo) GetJob(_ context.Context, id uuid.UUID) (*domain.Job, error) 
 func (f *fakeRepo) ListJobs(_ context.Context, fl domain.JobFilter, _, _ int) ([]domain.Job, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lastFilter = fl
 	var out []domain.Job
 	for _, j := range f.jobs {
 		if fl.Status == "" || j.Status == fl.Status {
@@ -134,8 +137,11 @@ func (f *fakeRepo) ListAudit(_ context.Context, id uuid.UUID, _, _ int) ([]domai
 // ---------- tests ----------
 
 var (
-	ctx   = context.Background()
-	alice = Actor{ID: "recruiter-alice", RequestID: "req-1"}
+	ctx     = context.Background()
+	aliceID = uuid.New()
+	alice   = Actor{ID: aliceID.String(), Role: auth.RoleRecruiter, RequestID: "req-1"}
+	bob     = Actor{ID: uuid.NewString(), Role: auth.RoleRecruiter, RequestID: "req-2"}
+	carol   = Actor{ID: uuid.NewString(), Role: auth.RoleCandidate, RequestID: "req-3"}
 )
 
 func newSvc() (*Service, *fakeRepo) {
@@ -147,7 +153,6 @@ func newSvc() (*Service, *fakeRepo) {
 
 func validInput() CreateJobInput {
 	return CreateJobInput{
-		RecruiterID:    uuid.New(),
 		Title:          "Senior Go Engineer",
 		Description:    "Build scalable recruitment workflows with Go, Postgres and Kafka.",
 		Location:       "Islamabad",
@@ -273,9 +278,77 @@ func TestUpdate_OptimisticLocking(t *testing.T) {
 
 func TestGetJob_NotFound(t *testing.T) {
 	s, _ := newSvc()
-	if _, err := s.GetJob(ctx, uuid.New()); kind(t, err) != apperr.KindNotFound {
+	if _, err := s.GetJob(ctx, alice, uuid.New()); kind(t, err) != apperr.KindNotFound {
 		t.Fatal("want NOT_FOUND")
 	}
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestAuthorization_OwnershipAndVisibility(t *testing.T) {
+	s, _ := newSvc()
+	job, err := s.CreateJob(ctx, alice, validInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.RecruiterID != aliceID {
+		t.Fatalf("owner = %s, want the caller %s", job.RecruiterID, aliceID)
+	}
+
+	// Candidates and anonymous visitors cannot create jobs.
+	for _, a := range []Actor{carol, {}} {
+		if _, err := s.CreateJob(ctx, a, validInput()); kind(t, err) != apperr.KindForbidden {
+			t.Fatalf("create as %q: want FORBIDDEN, got %v", a.Role, err)
+		}
+	}
+
+	// Another recruiter cannot change or inspect alice's job.
+	if _, err := s.UpdateJob(ctx, bob, job.ID, UpdateJobInput{Version: job.Version, Title: strPtr("Hijacked")}); kind(t, err) != apperr.KindForbidden {
+		t.Fatalf("bob update: want FORBIDDEN, got %v", err)
+	}
+	if _, err := s.PublishJob(ctx, bob, job.ID); kind(t, err) != apperr.KindForbidden {
+		t.Fatalf("bob publish: want FORBIDDEN, got %v", err)
+	}
+	if err := s.DeleteJob(ctx, bob, job.ID); kind(t, err) != apperr.KindForbidden {
+		t.Fatalf("bob delete: want FORBIDDEN, got %v", err)
+	}
+	if _, _, err := s.ListAudit(ctx, bob, job.ID, 10, 0); kind(t, err) != apperr.KindForbidden {
+		t.Fatalf("bob audit: want FORBIDDEN, got %v", err)
+	}
+
+	// Draft: only the owner sees it.
+	if _, err := s.GetJob(ctx, alice, job.ID); err != nil {
+		t.Fatalf("owner get draft: %v", err)
+	}
+	for _, a := range []Actor{bob, carol, {}} {
+		if _, err := s.GetJob(ctx, a, job.ID); kind(t, err) != apperr.KindNotFound {
+			t.Fatalf("non-owner get draft: want NOT_FOUND, got %v", err)
+		}
+	}
+
+	// Published: everyone sees it.
+	if _, err := s.PublishJob(ctx, alice, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []Actor{bob, carol, {}} {
+		if _, err := s.GetJob(ctx, a, job.ID); err != nil {
+			t.Fatalf("get published as %q: %v", a.Role, err)
+		}
+	}
+}
+
+func TestListJobs_VisibilityFilter(t *testing.T) {
+	s, repo := newSvc()
+	_, _, _ = s.ListJobs(ctx, carol, domain.JobFilter{}, 10, 0)
+	if !repo.lastFilter.PublishedOnly || repo.lastFilter.VisibleTo != nil {
+		t.Fatalf("candidate filter = %+v, want published only", repo.lastFilter)
+	}
+	_, _, _ = s.ListJobs(ctx, Actor{}, domain.JobFilter{}, 10, 0)
+	if !repo.lastFilter.PublishedOnly {
+		t.Fatal("anonymous must see published only")
+	}
+	_, _, _ = s.ListJobs(ctx, alice, domain.JobFilter{}, 10, 0)
+	if repo.lastFilter.PublishedOnly || repo.lastFilter.VisibleTo == nil || *repo.lastFilter.VisibleTo != aliceID {
+		t.Fatalf("recruiter filter = %+v, want published OR own", repo.lastFilter)
+	}
+}

@@ -1,5 +1,5 @@
 # SmartHire developer commands. Run `make help` to list them.
-SERVICES := job-service candidate-service
+SERVICES := job-service candidate-service auth-service api-gateway
 
 .DEFAULT_GOAL := help
 
@@ -36,6 +36,10 @@ psql-jobs: ## Open psql on the jobs database
 psql-candidates: ## Open psql on the candidates database
 	docker compose exec postgres psql -U smarthire -d smarthire_candidates
 
+.PHONY: psql-auth
+psql-auth: ## Open psql on the auth database
+	docker compose exec postgres psql -U smarthire -d smarthire_auth
+
 .PHONY: api-test
 api-test: ## Run the Postman collection against the running stack (needs Node; uses npx newman)
 	npx --yes newman@6 run api/postman/smarthire.postman_collection.json \
@@ -47,8 +51,9 @@ build: ## Build all service binaries into ./bin
 	@for s in $(SERVICES); do go build -o bin/$$s ./services/$$s/cmd || exit 1; done
 
 .PHONY: db
-db: ## Start only postgres (for running services on host)
+db: ## Start only postgres and create the databases (for running services on host)
 	docker compose up -d --wait postgres
+	docker compose run --rm postgres-init
 
 .PHONY: run-jobs
 run-jobs: ## Run job-service on host (needs `make db`)
@@ -57,6 +62,14 @@ run-jobs: ## Run job-service on host (needs `make db`)
 .PHONY: run-candidates
 run-candidates: ## Run candidate-service on host (needs `make db`)
 	go run ./services/candidate-service/cmd
+
+.PHONY: run-auth
+run-auth: ## Run auth-service on host (needs `make db`)
+	go run ./services/auth-service/cmd
+
+.PHONY: run-gateway
+run-gateway: ## Run api-gateway on host (needs the services running)
+	go run ./services/api-gateway/cmd
 
 .PHONY: test
 test: ## Run unit tests with the race detector

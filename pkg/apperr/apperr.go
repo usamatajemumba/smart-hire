@@ -18,6 +18,8 @@ const (
 	KindNotFound   Kind = "NOT_FOUND"            // entity does not exist -> 404
 	KindConflict   Kind = "CONFLICT"             // uniqueness or stale version -> 409
 	KindRule       Kind = "BUSINESS_RULE_FAILED" // valid input, forbidden by domain rules -> 422
+	KindUnauth     Kind = "UNAUTHENTICATED"      // missing/invalid credentials or token -> 401
+	KindForbidden  Kind = "FORBIDDEN"            // authenticated, but not allowed -> 403
 	KindInternal   Kind = "INTERNAL_ERROR"       // anything unexpected -> 500
 )
 
@@ -48,6 +50,8 @@ func Validation(msg string) *Error { return &Error{Kind: KindValidation, Message
 func NotFound(msg string) *Error   { return &Error{Kind: KindNotFound, Message: msg} }
 func Conflict(msg string) *Error   { return &Error{Kind: KindConflict, Message: msg} }
 func Rule(msg string) *Error       { return &Error{Kind: KindRule, Message: msg} }
+func Unauth(msg string) *Error     { return &Error{Kind: KindUnauth, Message: msg} }
+func Forbidden(msg string) *Error  { return &Error{Kind: KindForbidden, Message: msg} }
 
 // Internal wraps an unexpected error. The cause is logged, not returned to clients.
 func Internal(err error) *Error {
