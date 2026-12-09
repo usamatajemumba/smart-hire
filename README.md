@@ -26,7 +26,7 @@ flowchart LR
 - **Layering inside each service:** `handler` (Gin, HTTP only) → `service` (business rules, transactions, audit) → `repository` (GORM/SQL).
 - **Job lifecycle:** `draft → published → closed → archived` (`draft → archived` also allowed). Week 2 inserts `processing` between draft and published, driven by Temporal.
 
-More detail: [docs/architecture.md](docs/architecture.md) · decisions: [docs/adr/](docs/adr/) · what each tool is and why: [docs/LEARNING-week1.md](docs/LEARNING-week1.md).
+More detail: [docs/architecture.md](docs/architecture.md) · data model: [docs/erd.md](docs/erd.md) · decisions: [docs/adr/](docs/adr/) · what each tool is and why: [docs/LEARNING-week1.md](docs/LEARNING-week1.md).
 
 ## Repository layout
 

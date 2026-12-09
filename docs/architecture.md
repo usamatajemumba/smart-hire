@@ -11,7 +11,23 @@ Current state: Week 1 complete, Week 2 in progress (gateway and auth built; Temp
 | job-service | jobs, requirements, hiring stages, job lifecycle, job audit | `smarthire_jobs` | 8081 |
 | candidate-service | candidate profile, skills, experience, education, resumes, candidate audit | `smarthire_candidates` | 8082 |
 
-### 1.1 Service layout (current, as deployed by `docker-compose.yml`)
+### 1.1 Service and port map
+
+Every container, the port it listens on inside the Docker network, and the port published on your machine (`localhost`). Values come from `docker-compose.yml`; each host port can be changed with the env var shown.
+
+| Service | Container address | Host port (override) | Purpose | Called by |
+|---------|-------------------|----------------------|---------|-----------|
+| api-gateway | `api-gateway:8080` | `8080` (`GATEWAY_PORT`) | single public entry point | clients |
+| auth-service | `auth-service:8083` | `8083` (`AUTH_SERVICE_PORT`) | accounts, tokens, JWKS, service tokens | gateway (`/api/v1/auth/*`); gateway and services for JWKS |
+| job-service | `job-service:8081` | `8081` (`JOB_SERVICE_PORT`) | jobs, requirements, stages, lifecycle | gateway (`/api/v1/jobs*`) |
+| candidate-service | `candidate-service:8082` | `8082` (`CANDIDATE_SERVICE_PORT`) | candidate profiles and resumes | gateway (`/api/v1/candidates*`) |
+| postgres | `postgres:5432` | `5432` (`POSTGRES_PORT`) | one container, one database per service | each service, its own DB only |
+| postgres-init | none | none | creates missing databases, then exits | `make up` / `make db` |
+| application-service | planned | planned | applications (Week 2 step 6) | gateway, via service tokens to job and candidate services |
+
+Inside the network, services reach each other by container name (for example `JWKS_URL=http://auth-service:8083/.well-known/jwks.json`). Host ports other than 8080 are published only for local debugging and the Flow 9 Postman checks. In production only the gateway port would be exposed.
+
+### 1.2 Service layout (current, as deployed by `docker-compose.yml`)
 
 ```mermaid
 flowchart TB
@@ -80,7 +96,7 @@ Rules shown above:
 - The only service-to-service traffic so far is the **JWKS fetch** (dotted lines): the gateway and the services download auth-service's public keys once and cache them. Verifying a token needs no call to auth-service.
 - One Postgres container hosts all databases to save local resources. The databases are still separate. Production would run one instance per service. `postgres-init` runs an idempotent `init.sql` on every `make up`, so a database added in a later week also appears on an existing volume.
 
-### 1.2 Target layout (end of Week 3, planned)
+### 1.3 Target layout (end of Week 3, planned)
 
 ```mermaid
 flowchart TB
@@ -121,8 +137,8 @@ Every service keeps its own database. Data from other services arrives only thro
 
 Planned additions:
 
-- ✅ **api-gateway** (Week 2, built): see §1.1 and §6.1.
-- ✅ **auth-service** (Week 2, built): see §1.1, §3 and §4.3.
+- ✅ **api-gateway** (Week 2, built): see §1.1, §1.2 and §6.1.
+- ✅ **auth-service** (Week 2, built): see §1.1, §3, [erd.md](erd.md) and §4.3.
 - **application-service** (Week 2): candidate applications, duplicate and eligibility rules, application tracking. It needs data from both services above. It will get that data through APIs or events, never through their databases.
 - **publishing worker** (Week 2): Temporal worker that runs the job publishing workflow.
 - **notification and analytics workers** (Week 3): Kafka consumers.
@@ -167,118 +183,28 @@ Rules:
 
 ## 3. Data model
 
-### smarthire_auth
+Three databases, one per service: `smarthire_auth` (users, refresh tokens), `smarthire_jobs` (jobs, requirements, hiring stages, audit log) and `smarthire_candidates` (profiles, skills, experience, education, resumes, audit log). There are no foreign keys across databases; other services store the account id from the token `sub`.
 
 ```mermaid
 erDiagram
-    users ||--o{ refresh_tokens : "sessions"
-    users {
-        uuid id PK "JWT sub"
-        varchar email "unique lower(email)"
-        varchar password_hash "bcrypt"
-        varchar full_name
-        varchar role "recruiter|candidate"
-        timestamptz last_login_at
-    }
-    refresh_tokens {
-        uuid id PK
-        uuid user_id FK
-        uuid family_id "all tokens of one login"
-        char token_hash "SHA-256, unique"
-        timestamptz expires_at
-        timestamptz revoked_at "rotation, logout, reuse"
-        uuid replaced_by "next token after rotation"
-    }
+    USERS ||--o{ REFRESH_TOKENS : "FK: sessions"
+    USERS ||..o{ JOBS : "recruiter_id = sub (no FK, other DB)"
+    USERS ||..o| CANDIDATES : "user_id = sub (no FK, other DB)"
+    USERS ||..o{ JOB_AUDIT_LOGS : "actor_id = sub"
+    USERS ||..o{ CANDIDATE_AUDIT_LOGS : "actor_id = sub"
+    JOBS ||--o{ JOB_REQUIREMENTS : "FK"
+    JOBS ||--o{ HIRING_STAGES : "FK"
+    JOBS ||..o{ JOB_AUDIT_LOGS : "entity_id"
+    CANDIDATES ||--o{ CANDIDATE_SKILLS : "FK"
+    CANDIDATES ||--o{ WORK_EXPERIENCES : "FK"
+    CANDIDATES ||--o{ EDUCATIONS : "FK"
+    CANDIDATES ||--o{ RESUMES : "FK"
+    CANDIDATES ||..o{ CANDIDATE_AUDIT_LOGS : "entity_id"
 ```
 
-Raw refresh tokens are never stored, only their hash. Service clients (for client credentials) come from the `SERVICE_CLIENTS` config, not from a table.
+Full ERDs with every column and what it does in the user flows: **[erd.md](erd.md)**.
 
-### smarthire_jobs
-
-```mermaid
-erDiagram
-    jobs ||--o{ job_requirements : has
-    jobs ||--o{ hiring_stages : "pipeline of"
-    jobs {
-        uuid id PK
-        uuid recruiter_id "owner = token sub of creator"
-        varchar title
-        text description
-        varchar status "draft|published|closed|archived"
-        int version "optimistic lock"
-        timestamptz published_at
-        timestamptz deleted_at "soft delete"
-    }
-    job_requirements {
-        uuid id PK
-        uuid job_id FK
-        varchar type "skill|qualification|experience|other"
-        varchar value
-        bool is_mandatory
-    }
-    hiring_stages {
-        uuid id PK
-        uuid job_id FK
-        varchar name
-        varchar stage_type "screening|assessment|interview|offer"
-        int position "unique per job, 1..n"
-    }
-    audit_logs {
-        uuid id PK
-        varchar entity_type
-        uuid entity_id
-        varchar action
-        varchar actor_id "token sub"
-        jsonb changes
-        varchar request_id
-    }
-```
-
-### smarthire_candidates
-
-```mermaid
-erDiagram
-    candidates ||--o{ candidate_skills : has
-    candidates ||--o{ work_experiences : has
-    candidates ||--o{ educations : has
-    candidates ||--o{ resumes : uploaded
-    candidates {
-        uuid id PK
-        uuid user_id "owning account; unique where not deleted"
-        varchar email "unique lower(email) where not deleted"
-        varchar full_name
-        int years_experience
-        int version
-        timestamptz deleted_at
-    }
-    candidate_skills {
-        uuid id PK
-        uuid candidate_id FK
-        varchar name "unique per candidate, case-insensitive"
-        varchar level
-        int years
-    }
-    work_experiences {
-        uuid id PK
-        uuid candidate_id FK
-        date start_date
-        date end_date "null = current"
-    }
-    educations {
-        uuid id PK
-        uuid candidate_id FK
-        int start_year
-        int end_year
-    }
-    resumes {
-        uuid id PK
-        uuid candidate_id FK
-        varchar storage_key "path in blob store"
-        bigint size_bytes
-    }
-```
-
-The database enforces the invariants that matter: CHECK constraints (enums, ranges, date order), UNIQUE constraints (email, stage position, skill name) and foreign keys with `ON DELETE CASCADE`. Application validation gives friendly messages. The database is the last line of defence when concurrent requests race.
+The database enforces the invariants that matter: CHECK constraints (enums, ranges, date order), UNIQUE constraints (email, stage position, skill name, one profile per account) and foreign keys with `ON DELETE CASCADE`. Application validation gives friendly messages. The database is the last line of defence when concurrent requests race.
 
 ## 4. Key flows
 
@@ -415,7 +341,7 @@ Tokens: access JWT RS256, 15 min, `kind=user`, `aud=smarthire-api`; refresh toke
 
 ## 8. Service-to-service communication (plan)
 
-So far the only cross-service call is the JWKS fetch (§1.1). From Week 2 step 6, the application flow needs to know whether the job is published and what its requirements are (job-service), and the candidate's profile and skills (candidate-service).
+So far the only cross-service call is the JWKS fetch (§1.1, §1.2). From Week 2 step 6, the application flow needs to know whether the job is published and what its requirements are (job-service), and the candidate's profile and skills (candidate-service).
 
 | Style | Use for | Safeguards |
 |-------|---------|------------|
