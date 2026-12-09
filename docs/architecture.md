@@ -22,6 +22,9 @@ Every container, the port it listens on inside the Docker network, and the port 
 | job-service | `job-service:8081` | `8081` (`JOB_SERVICE_PORT`) | jobs, requirements, stages, lifecycle | gateway (`/api/v1/jobs*`) |
 | candidate-service | `candidate-service:8082` | `8082` (`CANDIDATE_SERVICE_PORT`) | candidate profiles and resumes | gateway (`/api/v1/candidates*`) |
 | postgres | `postgres:5432` | `5432` (`POSTGRES_PORT`) | one container, one database per service | each service, its own DB only |
+| redis | `redis:6379` | `6379` (`REDIS_PORT`) | cache and Asynq task queue (Week 2 steps 5, 7) | job-service, application-service (planned) |
+| temporal | `temporal:7233` | `7233` (`TEMPORAL_PORT`) | workflow server; state in the `temporal` and `temporal_visibility` databases of the shared Postgres | job-service worker (planned) |
+| temporal-ui-proxy | `temporal-ui-proxy:8080` | `8088` (`TEMPORAL_UI_PORT`) | nginx in front of `temporal-ui`; strips its CSP `<meta>` tag so current Chrome renders it (local dev only) | developers |
 | postgres-init | none | none | creates missing databases, then exits | `make up` / `make db` |
 | application-service | planned | planned | applications (Week 2 step 6) | gateway, via service tokens to job and candidate services |
 

@@ -26,7 +26,7 @@ flowchart LR
 - **Layering inside each service:** `handler` (Gin, HTTP only) → `service` (business rules, transactions, audit) → `repository` (GORM/SQL).
 - **Job lifecycle:** `draft → published → closed → archived` (`draft → archived` also allowed). Week 2 inserts `processing` between draft and published, driven by Temporal.
 
-More detail: [docs/architecture.md](docs/architecture.md) · data model: [docs/erd.md](docs/erd.md) · decisions: [docs/adr/](docs/adr/) · what each tool is and why: [docs/LEARNING-week1.md](docs/LEARNING-week1.md).
+Requirements: [docs/product/PRD.md](docs/product/PRD.md) · plan: [docs/product/execution-guidelines.md](docs/product/execution-guidelines.md) · more detail: [docs/architecture.md](docs/architecture.md) · data model: [docs/erd.md](docs/erd.md) · decisions: [docs/adr/](docs/adr/) · what each tool is and why: [docs/LEARNING-week1.md](docs/LEARNING-week1.md).
 
 ## Repository layout
 
@@ -69,6 +69,8 @@ curl localhost:8083/readyz   # auth-service
 curl localhost:8081/readyz   # job-service: {"postgres":"ok","status":"ready"}
 curl localhost:8082/readyz   # candidate-service
 ```
+
+Temporal UI is at http://localhost:8088. Redis is on :6379. Both are infrastructure for the publish workflow (Week 2 step 5).
 
 Clients use the **API gateway on :8080**. It routes `/api/v1/auth`, `/api/v1/jobs` and `/api/v1/candidates`, checks access tokens, and rate-limits per IP. The service ports (8081-8083) stay published for debugging, but they also require tokens. See [ADR 0005](docs/adr/0005-gateway-and-auth.md).
 
