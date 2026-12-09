@@ -40,6 +40,15 @@ psql-candidates: ## Open psql on the candidates database
 psql-auth: ## Open psql on the auth database
 	docker compose exec postgres psql -U smarthire -d smarthire_auth
 
+.PHONY: postman
+postman: ## Regenerate the Postman collection from tools/postman/gen_postman.py
+	python3 tools/postman/gen_postman.py api/postman
+
+.PHONY: postman-test
+postman-test: ## Run the Postman collection against the running stack (Python, no Node needed)
+	python3 tools/postman/check_collection.py api/postman/smarthire.postman_collection.json \
+		api/postman/smarthire-local.postman_environment.json
+
 .PHONY: api-test
 api-test: ## Run the Postman collection against the running stack (needs Node; uses npx newman)
 	npx --yes newman@6 run api/postman/smarthire.postman_collection.json \
