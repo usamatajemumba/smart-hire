@@ -84,24 +84,39 @@ Then open [api/auth.http](api/auth.http), [api/jobs.http](api/jobs.http) and [ap
 
 ### Postman collection
 
-[api/postman/](api/postman/) holds a collection that walks the complete flow through the gateway: health checks, auth (sign-up, login, refresh rotation, reuse detection, logout), the job lifecycle (draft, publish rules, optimistic locking, publish, close, archive, delete) and the candidate flow (profile, profile sections, resume upload and download, search, delete). It also checks the 401 and 403 cases (no token, wrong role, not the owner). Folder 4 goes straight to the services to show the internal side: the JWKS, client-credentials service tokens, and that bypassing the gateway still needs a token. Every request has test assertions.
+[api/postman/](api/postman/) holds a collection organised **by user flow**, not by entity. Each folder is one story a real user goes through, with test assertions on every request:
+
+| Folder | Actor | What it covers | Needs |
+|--------|-------|----------------|-------|
+| Flow 0. Setup | anonymous | health, register + log in Alice (recruiter), Bob (recruiter), Ada (candidate) | nothing; **run first** |
+| Flow 1. Recruiter posts a job | Alice | draft, publish rules (422), stages, requirements, publish, public browse, audit trail | Flow 0 |
+| Flow 2. Candidate builds a profile | Ada | profile, one-per-account (409), experience, education, skills, optimistic locking, resume upload | Flow 0 |
+| Flow 3. Recruiter finds a candidate | Alice | search, view profile, download resume, no edits (403), Ada deletes profile, gone from search | Flow 2 |
+| Flow 4. Candidate browses jobs | Ada | anonymous and candidate browse (published only), job details | Flow 1 |
+| Flow 5. Job lifecycle | Alice | edit, stale version (409), publish, close, archive, invalid transitions (422), delete draft | Flow 0 |
+| Flow 6. Session lifecycle | Alice | /me, refresh rotation, reuse detection, logout (idempotent) | Flow 0 |
+| Flow 7. Access control | Bob, Ada, anonymous | other recruiter's draft (404/403), wrong role (403), no token (401) | Flow 0 |
+| Flow 8. Bad input | mixed | validation (400), duplicate email (409), generic login error (401), unknown route (404) | Flow 0 |
+| Flow 9. Internal | services | JWKS, client-credentials service tokens, gateway bypass still needs a token | Flow 0 |
 
 1. Import `smarthire.postman_collection.json` and `smarthire-local.postman_environment.json` into Postman, and select the **SmartHire Local** environment.
 2. Start the stack with `make up`.
-3. Run the collection with the Runner, or click through each folder top to bottom. **Run folder 1 (Auth) first**: it creates a recruiter and a candidate and stores their tokens.
+3. Run **Flow 0** first, then any flow on its own, or the whole collection with the Runner. `make postman-test` runs it all from the terminal; `python3 tools/postman/check_collection.py api/postman/smarthire.postman_collection.json api/postman/smarthire-local.postman_environment.json "Flow 0" "Flow 5"` runs selected flows.
+
+The collection is generated: edit `tools/postman/gen_postman.py`, then run `make postman`. Do not hand-edit the JSON.
 
 Environment variables:
 
 | Variable | Default | Used for |
 |----------|---------|----------|
 | `base_url` | `http://localhost:8080` | the API gateway; every request goes through it |
-| `password` | `correct-horse` | password of the accounts folder 1 creates |
-| `auth_service_url` / `job_service_url` | `http://localhost:8083` / `:8081` | direct service calls in folder 4 only |
-| `service_client_id` / `service_client_secret` | `application-service` / dev secret | client-credentials login in folder 4 (matches `docker-compose.yml`) |
+| `password` | `correct-horse` | password of the accounts Flow 0 creates |
+| `auth_service_url` / `job_service_url` | `http://localhost:8083` / `:8081` | direct service calls in Flow 9 only |
+| `service_client_id` / `service_client_secret` | `application-service` / dev secret | client-credentials login in Flow 9 (matches `docker-compose.yml`) |
 
 The collection also carries these as collection-variable defaults, so it works without the environment.
 
-Tokens: folder 1 saves `recruiter_token` and `candidate_token` (collection variables). The job folder uses bearer auth `{{recruiter_token}}`, the candidate folder `{{candidate_token}}`; single requests override it to show the 401/403 cases. To test by hand with your own account, log in and paste its `access_token` into one of those variables. Access tokens expire after 15 minutes: re-run folder 1.
+Tokens: Flow 0 saves `recruiter_token`, `recruiter2_token` and `candidate_token` (collection variables). Each flow folder uses bearer auth for its main actor; single requests override it to act as someone else or to show the 401/403 cases. To test by hand with your own account, log in and paste its `access_token` into one of those variables. Access tokens expire after 15 minutes: re-run Flow 0. Re-run it also before repeating Flow 2, because each account can have only one profile.
 
 IDs and versions created during a run (`job_id`, `job_version`, `candidate_id`, ...) are collection variables set by the test scripts. Each run registers new emails, so the collection can be run repeatedly.
 
