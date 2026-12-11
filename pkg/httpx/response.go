@@ -36,6 +36,8 @@ var statusByKind = map[apperr.Kind]int{
 	apperr.KindNotFound:   http.StatusNotFound,
 	apperr.KindConflict:   http.StatusConflict,
 	apperr.KindRule:       http.StatusUnprocessableEntity,
+	apperr.KindUnauth:     http.StatusUnauthorized,
+	apperr.KindForbidden:  http.StatusForbidden,
 	apperr.KindInternal:   http.StatusInternalServerError,
 }
 
@@ -48,6 +50,10 @@ func Error(c *gin.Context, err error) {
 	status := statusByKind[ae.Kind]
 	if status == 0 {
 		status = http.StatusInternalServerError
+	}
+	if status == http.StatusUnauthorized {
+		// RFC 6750: tell the client which auth scheme to use.
+		c.Header("WWW-Authenticate", `Bearer realm="smarthire"`)
 	}
 	if status >= 500 {
 		slog.ErrorContext(c.Request.Context(), "request failed",

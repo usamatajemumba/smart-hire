@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/usamatajemumba/smart-hire/pkg/apperr"
+	"github.com/usamatajemumba/smart-hire/pkg/auth"
 	"github.com/usamatajemumba/smart-hire/services/candidate-service/internal/domain"
 	"github.com/usamatajemumba/smart-hire/services/candidate-service/internal/repository"
 	"github.com/usamatajemumba/smart-hire/services/candidate-service/internal/storage"
@@ -91,9 +92,15 @@ func countFiles(t *testing.T, dir string) int {
 	return n
 }
 
+var (
+	ada       = Actor{ID: uuid.NewString(), Role: auth.RoleCandidate}
+	imposter  = Actor{ID: uuid.NewString(), Role: auth.RoleCandidate}
+	recruiter = Actor{ID: uuid.NewString(), Role: auth.RoleRecruiter}
+)
+
 func register(t *testing.T, s *Service) *domain.Candidate {
 	t.Helper()
-	c, err := s.Register(ctx, Actor{}, RegisterInput{Email: "Ada@Example.com", FullName: "Ada Lovelace"})
+	c, err := s.Register(ctx, ada, RegisterInput{Email: "Ada@Example.com", FullName: "Ada Lovelace"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +113,7 @@ func TestRegister_NormalisesEmailAndRejectsDuplicates(t *testing.T) {
 	if c.Email != "ada@example.com" {
 		t.Fatalf("email not normalised: %q", c.Email)
 	}
-	_, err := s.Register(ctx, Actor{}, RegisterInput{Email: "ADA@example.com ", FullName: "Imposter"})
+	_, err := s.Register(ctx, imposter, RegisterInput{Email: "ADA@example.com ", FullName: "Imposter"})
 	if apperr.KindOf(err) != apperr.KindConflict {
 		t.Fatalf("want CONFLICT, got %v", err)
 	}
@@ -114,7 +121,7 @@ func TestRegister_NormalisesEmailAndRejectsDuplicates(t *testing.T) {
 
 func TestRegister_DuplicateSkill(t *testing.T) {
 	s, _, _ := newSvc(t)
-	_, err := s.Register(ctx, Actor{}, RegisterInput{
+	_, err := s.Register(ctx, ada, RegisterInput{
 		Email: "x@y.com", FullName: "X Y",
 		Skills: []SkillInput{{Name: "Go"}, {Name: "go"}},
 	})
@@ -129,7 +136,7 @@ func TestUploadResume(t *testing.T) {
 	t.Run("accepts real PDF", func(t *testing.T) {
 		s, repo, _ := newSvc(t)
 		c := register(t, s)
-		res, err := s.UploadResume(ctx, Actor{}, c.ID, "cv.pdf", strings.NewReader(pdf))
+		res, err := s.UploadResume(ctx, ada, c.ID, "cv.pdf", strings.NewReader(pdf))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +148,7 @@ func TestUploadResume(t *testing.T) {
 	t.Run("rejects text renamed to .pdf", func(t *testing.T) {
 		s, _, _ := newSvc(t)
 		c := register(t, s)
-		_, err := s.UploadResume(ctx, Actor{}, c.ID, "cv.pdf", strings.NewReader("just text"))
+		_, err := s.UploadResume(ctx, ada, c.ID, "cv.pdf", strings.NewReader("just text"))
 		if apperr.KindOf(err) != apperr.KindValidation {
 			t.Fatalf("want VALIDATION_ERROR, got %v", err)
 		}
@@ -151,7 +158,7 @@ func TestUploadResume(t *testing.T) {
 		s, repo, dir := newSvc(t)
 		c := register(t, s)
 		big := append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte("x"), MaxResumeBytes)...)
-		_, err := s.UploadResume(ctx, Actor{}, c.ID, "cv.pdf", bytes.NewReader(big))
+		_, err := s.UploadResume(ctx, ada, c.ID, "cv.pdf", bytes.NewReader(big))
 		if apperr.KindOf(err) != apperr.KindValidation || len(repo.resumes) != 0 {
 			t.Fatalf("want VALIDATION_ERROR and no row, got %v", err)
 		}
@@ -164,7 +171,7 @@ func TestUploadResume(t *testing.T) {
 		s, repo, dir := newSvc(t)
 		c := register(t, s)
 		repo.failResume = true
-		_, err := s.UploadResume(ctx, Actor{}, c.ID, "cv.pdf", strings.NewReader(pdf))
+		_, err := s.UploadResume(ctx, ada, c.ID, "cv.pdf", strings.NewReader(pdf))
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -179,7 +186,7 @@ func TestUploadResume(t *testing.T) {
 
 	t.Run("unknown candidate", func(t *testing.T) {
 		s, _, _ := newSvc(t)
-		_, err := s.UploadResume(ctx, Actor{}, uuid.New(), "cv.pdf", strings.NewReader(pdf))
+		_, err := s.UploadResume(ctx, ada, uuid.New(), "cv.pdf", strings.NewReader(pdf))
 		if apperr.KindOf(err) != apperr.KindNotFound {
 			t.Fatalf("want NOT_FOUND, got %v", err)
 		}
@@ -191,8 +198,48 @@ func TestSetExperiences_DateRules(t *testing.T) {
 	c := register(t, s)
 	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(-1, 0, 0)
-	_, err := s.SetExperiences(ctx, Actor{}, c.ID, []ExperienceInput{{Company: "Acme", Title: "Dev", StartDate: start, EndDate: &end}})
+	_, err := s.SetExperiences(ctx, ada, c.ID, []ExperienceInput{{Company: "Acme", Title: "Dev", StartDate: start, EndDate: &end}})
 	if apperr.KindOf(err) != apperr.KindValidation {
 		t.Fatalf("want VALIDATION_ERROR, got %v", err)
+	}
+}
+
+func TestAuthorization(t *testing.T) {
+	s, _, _ := newSvc(t)
+	c := register(t, s)
+	if c.UserID == nil || c.UserID.String() != ada.ID {
+		t.Fatalf("profile not linked to the caller: %v", c.UserID)
+	}
+
+	// Only candidate accounts can create a profile.
+	if _, err := s.Register(ctx, recruiter, RegisterInput{Email: "r@example.com", FullName: "Rec"}); apperr.KindOf(err) != apperr.KindForbidden {
+		t.Fatalf("recruiter register: want FORBIDDEN, got %v", err)
+	}
+
+	// Another candidate can neither read nor change ada's profile.
+	if _, err := s.Get(ctx, imposter, c.ID); apperr.KindOf(err) != apperr.KindForbidden {
+		t.Fatalf("imposter get: want FORBIDDEN, got %v", err)
+	}
+	if _, err := s.SetSkills(ctx, imposter, c.ID, []SkillInput{{Name: "Hacking"}}); apperr.KindOf(err) != apperr.KindForbidden {
+		t.Fatalf("imposter set skills: want FORBIDDEN, got %v", err)
+	}
+	if _, err := s.UploadResume(ctx, imposter, c.ID, "cv.pdf", strings.NewReader("%PDF-1.7 x")); apperr.KindOf(err) != apperr.KindForbidden {
+		t.Fatalf("imposter upload: want FORBIDDEN, got %v", err)
+	}
+
+	// Recruiters can read but not change it, and only they can search.
+	if _, err := s.Get(ctx, recruiter, c.ID); err != nil {
+		t.Fatalf("recruiter get: %v", err)
+	}
+	if _, err := s.SetSkills(ctx, recruiter, c.ID, []SkillInput{{Name: "Go"}}); apperr.KindOf(err) != apperr.KindForbidden {
+		t.Fatalf("recruiter set skills: want FORBIDDEN, got %v", err)
+	}
+	if _, _, err := s.List(ctx, ada, domain.CandidateFilter{}, 10, 0); apperr.KindOf(err) != apperr.KindForbidden {
+		t.Fatalf("candidate search: want FORBIDDEN, got %v", err)
+	}
+
+	// The owner can read their own profile.
+	if _, err := s.Get(ctx, ada, c.ID); err != nil {
+		t.Fatalf("owner get: %v", err)
 	}
 }

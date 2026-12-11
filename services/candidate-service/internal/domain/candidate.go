@@ -12,6 +12,7 @@ import (
 // Candidate is the aggregate root for a candidate's profile.
 type Candidate struct {
 	ID              uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	UserID          *uuid.UUID     `gorm:"type:uuid" json:"user_id"` // owning auth-service account; nil for Week 1 rows
 	Email           string         `json:"email"`
 	FullName        string         `json:"full_name"`
 	Phone           string         `json:"phone"`

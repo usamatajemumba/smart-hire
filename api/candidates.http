@@ -1,15 +1,51 @@
 ### SmartHire candidate-service samples (VS Code REST Client / JetBrains HTTP Client).
+### Everything goes through the API gateway (:8080). Profile changes need the owner's
+### candidate token; search needs a recruiter token.
 
-@cands = http://localhost:8082/api/v1
+@gw = http://localhost:8080/api/v1
+@cands = {{gw}}
 
 ### Health
-GET http://localhost:8082/readyz
+GET http://localhost:8080/readyz
 
-### 1. Register a candidate
+### 0a. Log in as a candidate (through the gateway)
+### Register returns 409 if the account already exists: that's fine, just log in.
+POST {{gw}}/auth/register
+Content-Type: application/json
+
+{ "email": "ada@example.com", "password": "correct-horse", "full_name": "Ada Lovelace", "role": "candidate" }
+
+###
+# @name candidateLogin
+POST {{gw}}/auth/login
+Content-Type: application/json
+
+{ "email": "ada@example.com", "password": "correct-horse" }
+
+@candidate = {{candidateLogin.response.body.access_token}}
+
+### 0b. Log in as a recruiter (for search)
+### Register returns 409 if the account already exists: that's fine, just log in.
+POST {{gw}}/auth/register
+Content-Type: application/json
+
+{ "email": "recruiter-demo@example.com", "password": "correct-horse", "full_name": "Demo Recruiter", "role": "recruiter" }
+
+###
+# @name recruiterLogin
+POST {{gw}}/auth/login
+Content-Type: application/json
+
+{ "email": "recruiter-demo@example.com", "password": "correct-horse" }
+
+@recruiter = {{recruiterLogin.response.body.access_token}}
+
+
+### 1. Create the candidate profile (linked to the logged-in account)
 # @name register
 POST {{cands}}/candidates
+Authorization: Bearer {{candidate}}
 Content-Type: application/json
-X-User-ID: candidate-self
 
 {
   "email": "ada@example.com",
@@ -27,14 +63,16 @@ X-User-ID: candidate-self
 
 @candId = {{register.response.body.id}}
 
-### 2. Same email (any case) -> 409
+### 2. Second profile for the same account -> 409
 POST {{cands}}/candidates
+Authorization: Bearer {{candidate}}
 Content-Type: application/json
 
 { "email": "ADA@example.com", "full_name": "Someone Else" }
 
 ### 3. Work experience (end_date null = current job)
 PUT {{cands}}/candidates/{{candId}}/experiences
+Authorization: Bearer {{candidate}}
 Content-Type: application/json
 
 {
@@ -46,6 +84,7 @@ Content-Type: application/json
 
 ### 4. Education
 PUT {{cands}}/candidates/{{candId}}/educations
+Authorization: Bearer {{candidate}}
 Content-Type: application/json
 
 {
@@ -56,21 +95,25 @@ Content-Type: application/json
 
 ### 5. Replace skills
 PUT {{cands}}/candidates/{{candId}}/skills
+Authorization: Bearer {{candidate}}
 Content-Type: application/json
 
 { "skills": [ { "name": "Go", "level": "expert", "years": 5 }, { "name": "Kafka" } ] }
 
 ### 6. Partial update (version from latest GET)
 GET {{cands}}/candidates/{{candId}}
+Authorization: Bearer {{candidate}}
 
 ###
 PATCH {{cands}}/candidates/{{candId}}
+Authorization: Bearer {{candidate}}
 Content-Type: application/json
 
 { "version": 4, "headline": "Senior Backend Engineer" }
 
 ### 7. Upload resume (PDF or DOCX, max 5 MiB). Put a real cv.pdf next to this file.
 POST {{cands}}/candidates/{{candId}}/resume
+Authorization: Bearer {{candidate}}
 Content-Type: multipart/form-data; boundary=boundary
 
 --boundary
@@ -82,6 +125,8 @@ Content-Type: application/pdf
 
 ### 8. Download latest resume
 GET {{cands}}/candidates/{{candId}}/resume
+Authorization: Bearer {{candidate}}
 
 ### 9. Recruiter search: by skill, location, free text
 GET {{cands}}/candidates?skill=go&location=lahore&q=backend&limit=20
+Authorization: Bearer {{recruiter}}

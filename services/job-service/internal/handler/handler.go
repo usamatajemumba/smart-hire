@@ -10,32 +10,42 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/usamatajemumba/smart-hire/pkg/apperr"
+	"github.com/usamatajemumba/smart-hire/pkg/auth"
 	"github.com/usamatajemumba/smart-hire/pkg/httpx"
 	"github.com/usamatajemumba/smart-hire/services/job-service/internal/domain"
 	"github.com/usamatajemumba/smart-hire/services/job-service/internal/service"
 )
 
-// ActorHeader carries the caller identity until auth exists (Week 1 only).
-const ActorHeader = "X-User-ID"
+type Handler struct {
+	svc      *service.Service
+	verifier *auth.Verifier
+}
 
-type Handler struct{ svc *service.Service }
-
-func New(svc *service.Service) *Handler { return &Handler{svc: svc} }
+func New(svc *service.Service, verifier *auth.Verifier) *Handler {
+	return &Handler{svc: svc, verifier: verifier}
+}
 
 // Register mounts all job routes under rg (e.g. /api/v1).
+//
+// Browsing is open to anyone (the service hides unpublished jobs). Every
+// change needs a recruiter token, and the service then checks ownership.
 func (h *Handler) Register(rg *gin.RouterGroup) {
+	anyone := auth.OptionalUser(h.verifier)
+	recruiter := auth.RequireUser(h.verifier, auth.RoleRecruiter)
+
 	jobs := rg.Group("/jobs")
-	jobs.POST("", h.create)
-	jobs.GET("", h.list)
-	jobs.GET("/:id", h.get)
-	jobs.PATCH("/:id", h.update)
-	jobs.DELETE("/:id", h.delete)
-	jobs.PUT("/:id/requirements", h.setRequirements)
-	jobs.PUT("/:id/stages", h.setStages)
-	jobs.POST("/:id/publish", h.publish)
-	jobs.POST("/:id/close", h.close)
-	jobs.POST("/:id/archive", h.archive)
-	jobs.GET("/:id/audit", h.audit)
+	jobs.GET("", anyone, h.list)
+	jobs.GET("/:id", anyone, h.get)
+
+	jobs.POST("", recruiter, h.create)
+	jobs.PATCH("/:id", recruiter, h.update)
+	jobs.DELETE("/:id", recruiter, h.delete)
+	jobs.PUT("/:id/requirements", recruiter, h.setRequirements)
+	jobs.PUT("/:id/stages", recruiter, h.setStages)
+	jobs.POST("/:id/publish", recruiter, h.publish)
+	jobs.POST("/:id/close", recruiter, h.close)
+	jobs.POST("/:id/archive", recruiter, h.archive)
+	jobs.GET("/:id/audit", recruiter, h.audit)
 }
 
 // ---------- request DTOs (validation via `binding` tags) ----------
@@ -53,7 +63,8 @@ type stageReq struct {
 }
 
 type createJobReq struct {
-	RecruiterID    string           `json:"recruiter_id" binding:"required,uuid"`
+	// No recruiter_id: the owner is the caller (token subject). A recruiter_id
+	// sent by older clients is ignored.
 	Title          string           `json:"title" binding:"required,min=3,max=200"`
 	Description    string           `json:"description" binding:"max=20000"`
 	Department     string           `json:"department" binding:"max=100"`
@@ -101,7 +112,6 @@ func (h *Handler) create(c *gin.Context) {
 		return
 	}
 	job, err := h.svc.CreateJob(c.Request.Context(), actor(c), service.CreateJobInput{
-		RecruiterID:    uuid.MustParse(req.RecruiterID), // already validated by binding
 		Title:          req.Title,
 		Description:    req.Description,
 		Department:     req.Department,
@@ -145,7 +155,7 @@ func (h *Handler) list(c *gin.Context) {
 		}
 		f.RecruiterID = &id
 	}
-	jobs, total, err := h.svc.ListJobs(c.Request.Context(), f, page.Limit, page.Offset)
+	jobs, total, err := h.svc.ListJobs(c.Request.Context(), actor(c), f, page.Limit, page.Offset)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -158,7 +168,7 @@ func (h *Handler) get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	job, err := h.svc.GetJob(c.Request.Context(), id)
+	job, err := h.svc.GetJob(c.Request.Context(), actor(c), id)
 	respond(c, job, err)
 }
 
@@ -250,7 +260,7 @@ func (h *Handler) audit(c *gin.Context) {
 		return
 	}
 	page := httpx.PageFromQuery(c)
-	logs, total, err := h.svc.ListAudit(c.Request.Context(), id, page.Limit, page.Offset)
+	logs, total, err := h.svc.ListAudit(c.Request.Context(), actor(c), id, page.Limit, page.Offset)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -277,8 +287,14 @@ func pathID(c *gin.Context) (uuid.UUID, bool) {
 	return id, true
 }
 
+// actor builds the caller identity from the verified token. Anonymous
+// (no token on an OptionalUser route) gives an empty ID and role.
 func actor(c *gin.Context) service.Actor {
-	return service.Actor{ID: c.GetHeader(ActorHeader), RequestID: c.GetString(httpx.RequestIDKey)}
+	a := service.Actor{RequestID: c.GetString(httpx.RequestIDKey)}
+	if cl, ok := auth.ClaimsFromGin(c); ok {
+		a.ID, a.Role = cl.Subject, cl.Role
+	}
+	return a
 }
 
 func toRequirementInputs(in []requirementReq) []service.RequirementInput {

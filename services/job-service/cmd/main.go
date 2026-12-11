@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/usamatajemumba/smart-hire/pkg/auth"
 	"github.com/usamatajemumba/smart-hire/pkg/config"
 	"github.com/usamatajemumba/smart-hire/pkg/database"
 	"github.com/usamatajemumba/smart-hire/pkg/logger"
@@ -57,7 +58,11 @@ func run(addr string, log *slog.Logger) error {
 
 	// Wiring (manual dependency injection): repo -> service -> handler.
 	svc := service.New(repository.New(db))
-	h := handler.New(svc)
+	// Tokens are verified locally with auth-service's public keys (JWKS),
+	// fetched lazily and cached: no call to auth-service per request.
+	verifier := auth.NewVerifier(auth.NewRemoteKeys(
+		config.String("JWKS_URL", "http://localhost:8083/.well-known/jwks.json")))
+	h := handler.New(svc, verifier)
 
 	gin.SetMode(config.String("GIN_MODE", gin.ReleaseMode))
 	r := gin.New()

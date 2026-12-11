@@ -14,15 +14,32 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/usamatajemumba/smart-hire/pkg/apperr"
+	"github.com/usamatajemumba/smart-hire/pkg/auth"
 	"github.com/usamatajemumba/smart-hire/services/job-service/internal/domain"
 	"github.com/usamatajemumba/smart-hire/services/job-service/internal/repository"
 )
 
-// Actor identifies who performs an action. Week 1 has no auth, so it comes
-// from the X-User-ID header; later it comes from a verified JWT.
+// Actor identifies who performs an action. It comes from the verified JWT
+// (pkg/auth); an anonymous visitor has an empty ID.
 type Actor struct {
-	ID        string
+	ID        string    // user id (JWT `sub`)
+	Role      auth.Role // recruiter | candidate | "" (anonymous)
 	RequestID string
+}
+
+// owns reports whether the actor is the recruiter who owns job.
+func (a Actor) owns(job *domain.Job) bool {
+	return a.ID != "" && a.ID == job.RecruiterID.String()
+}
+
+// requireOwner is the fine-grained authorization rule for every job change:
+// a recruiter may only manage their own jobs (ADR 0005: the gateway checks
+// "is this a valid user", the service checks "may this user do this").
+func requireOwner(a Actor, job *domain.Job) error {
+	if !a.owns(job) {
+		return apperr.Forbidden("only the recruiter who owns this job can do this")
+	}
+	return nil
 }
 
 // Service implements job use cases.
@@ -44,9 +61,9 @@ func New(repo repository.Repository) *Service {
 	}
 }
 
-// CreateJobInput is a new job in draft state.
+// CreateJobInput is a new job in draft state. The owner is the calling
+// recruiter (from the token), never a value in the request body.
 type CreateJobInput struct {
-	RecruiterID    uuid.UUID
 	Title          string
 	Description    string
 	Department     string
@@ -92,6 +109,10 @@ type StageInput struct {
 
 // CreateJob stores a draft job (with optional requirements/stages) and its audit row atomically.
 func (s *Service) CreateJob(ctx context.Context, actor Actor, in CreateJobInput) (*domain.Job, error) {
+	recruiterID, err := uuid.Parse(actor.ID)
+	if err != nil || actor.Role != auth.RoleRecruiter {
+		return nil, apperr.Forbidden("only recruiters can create jobs")
+	}
 	if err := checkRanges(in.ExperienceMin, in.ExperienceMax, in.SalaryMin, in.SalaryMax); err != nil {
 		return nil, err
 	}
@@ -107,7 +128,7 @@ func (s *Service) CreateJob(ctx context.Context, actor Actor, in CreateJobInput)
 	now := s.now()
 	job := &domain.Job{
 		ID:             s.newID(),
-		RecruiterID:    in.RecruiterID,
+		RecruiterID:    recruiterID,
 		Title:          strings.TrimSpace(in.Title),
 		Description:    strings.TrimSpace(in.Description),
 		Department:     strings.TrimSpace(in.Department),
@@ -144,17 +165,28 @@ func (s *Service) CreateJob(ctx context.Context, actor Actor, in CreateJobInput)
 	return job, nil
 }
 
-// GetJob returns a job with requirements and stages.
-func (s *Service) GetJob(ctx context.Context, id uuid.UUID) (*domain.Job, error) {
+// GetJob returns a job with requirements and stages. Unpublished jobs are
+// visible to their owner only; everyone else gets 404, so drafts don't leak.
+func (s *Service) GetJob(ctx context.Context, viewer Actor, id uuid.UUID) (*domain.Job, error) {
 	job, err := s.repo.GetJob(ctx, id)
 	if err != nil {
 		return nil, translate(err, "job")
 	}
+	if job.Status != domain.StatusPublished && !viewer.owns(job) {
+		return nil, apperr.NotFound("job not found")
+	}
 	return job, nil
 }
 
-// ListJobs returns a filtered page of jobs.
-func (s *Service) ListJobs(ctx context.Context, f domain.JobFilter, limit, offset int) ([]domain.Job, int64, error) {
+// ListJobs returns a filtered page of jobs the viewer may see: recruiters see
+// published jobs plus their own jobs in any status; candidates and anonymous
+// visitors see published jobs only.
+func (s *Service) ListJobs(ctx context.Context, viewer Actor, f domain.JobFilter, limit, offset int) ([]domain.Job, int64, error) {
+	if id, err := uuid.Parse(viewer.ID); err == nil && viewer.Role == auth.RoleRecruiter {
+		f.VisibleTo = &id
+	} else {
+		f.PublishedOnly = true
+	}
 	jobs, total, err := s.repo.ListJobs(ctx, f, limit, offset)
 	if err != nil {
 		return nil, 0, apperr.Internal(err)
@@ -168,6 +200,9 @@ func (s *Service) UpdateJob(ctx context.Context, actor Actor, id uuid.UUID, in U
 	err := s.repo.InTx(ctx, func(tx repository.Repository) error {
 		job, err := tx.GetJob(ctx, id)
 		if err != nil {
+			return err
+		}
+		if err := requireOwner(actor, job); err != nil {
 			return err
 		}
 		if !job.Status.IsEditable() {
@@ -232,6 +267,9 @@ func (s *Service) DeleteJob(ctx context.Context, actor Actor, id uuid.UUID) erro
 		if err != nil {
 			return err
 		}
+		if err := requireOwner(actor, job); err != nil {
+			return err
+		}
 		if job.Status == domain.StatusPublished {
 			return apperr.Rule("published job must be closed before deletion")
 		}
@@ -272,6 +310,9 @@ func (s *Service) mutateChildren(ctx context.Context, actor Actor, id uuid.UUID,
 	err := s.repo.InTx(ctx, func(tx repository.Repository) error {
 		job, err := tx.GetJob(ctx, id)
 		if err != nil {
+			return err
+		}
+		if err := requireOwner(actor, job); err != nil {
 			return err
 		}
 		if !job.Status.IsEditable() {
@@ -327,6 +368,9 @@ func (s *Service) transition(ctx context.Context, actor Actor, id uuid.UUID, to 
 		if err != nil {
 			return err
 		}
+		if err := requireOwner(actor, job); err != nil {
+			return err
+		}
 		if !domain.CanTransition(job.Status, to) {
 			return apperr.Rule(fmt.Sprintf("cannot move job from %q to %q", job.Status, to)).
 				WithDetails(map[string]any{"current_status": job.Status})
@@ -354,9 +398,13 @@ func (s *Service) transition(ctx context.Context, actor Actor, id uuid.UUID, to 
 }
 
 // ListAudit returns the audit trail for one job, newest first.
-func (s *Service) ListAudit(ctx context.Context, id uuid.UUID, limit, offset int) ([]domain.AuditLog, int64, error) {
-	if _, err := s.repo.GetJob(ctx, id); err != nil {
+func (s *Service) ListAudit(ctx context.Context, actor Actor, id uuid.UUID, limit, offset int) ([]domain.AuditLog, int64, error) {
+	job, err := s.repo.GetJob(ctx, id)
+	if err != nil {
 		return nil, 0, translate(err, "job")
+	}
+	if err := requireOwner(actor, job); err != nil {
+		return nil, 0, err
 	}
 	logs, total, err := s.repo.ListAudit(ctx, id, limit, offset)
 	if err != nil {

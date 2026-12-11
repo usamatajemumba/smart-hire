@@ -80,12 +80,18 @@ func (r *gormRepo) ListJobs(ctx context.Context, f domain.JobFilter, limit, offs
 	if f.RecruiterID != nil {
 		q = q.Where("recruiter_id = ?", *f.RecruiterID)
 	}
+	if f.PublishedOnly {
+		q = q.Where("status = ?", domain.StatusPublished)
+	}
+	if f.VisibleTo != nil {
+		q = q.Where("(status = ? OR recruiter_id = ?)", domain.StatusPublished, *f.VisibleTo)
+	}
 	if f.Location != "" {
 		q = q.Where("lower(location) = lower(?)", f.Location)
 	}
 	if f.Query != "" {
 		like := "%" + escapeLike(f.Query) + "%"
-		q = q.Where("title ILIKE ? OR description ILIKE ?", like, like)
+		q = q.Where("(title ILIKE ? OR description ILIKE ?)", like, like)
 	}
 
 	var total int64

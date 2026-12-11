@@ -17,9 +17,10 @@ COPY services/${SERVICE} ./services/${SERVICE}
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./services/${SERVICE}/cmd
 
-# Writable data dir. A new named volume copies this dir's ownership, so the
-# non-root user can write resumes to it.
-RUN mkdir -p /out/data/resumes
+# Writable data dirs. A new named volume copies this dir's ownership, so the
+# non-root user can write resumes (candidate-service) and the dev signing key
+# (auth-service) to it.
+RUN mkdir -p /out/data/resumes /out/data/keys
 
 # ---------- runtime stage: tiny, no shell, non-root ----------
 FROM gcr.io/distroless/static-debian12:nonroot
