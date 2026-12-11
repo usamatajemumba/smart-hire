@@ -55,6 +55,67 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # Redis: publish-workflow cache warming and Asynq background tasks (Week 2).
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Temporal server. auto-setup creates its own `temporal` and
+  # `temporal_visibility` databases in the shared Postgres on first start, so
+  # workflow state never touches a service database (ADR 0002).
+  temporal:
+    image: temporalio/auto-setup:1.29.1
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_SEEDS: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-smarthire}
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:-smarthire}
+    ports:
+      - "${TEMPORAL_PORT:-7233}:7233"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # tctl-style readiness: the frontend answers on its own address.
+      test: ["CMD-SHELL", "temporal operator cluster health --address $(hostname -i):7233 | grep -q SERVING"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
+  temporal-ui:
+    image: temporalio/ui:2.40.1
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    depends_on:
+      temporal:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Local-dev shim: strips the UI's CSP <meta> tag, which current Chrome
+  # enforces in a way that leaves the UI blank. See deployments/temporal-ui/nginx.conf.
+  temporal-ui-proxy:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./deployments/temporal-ui/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "${TEMPORAL_UI_PORT:-8088}:8080"
+    depends_on:
+      - temporal-ui
+    restart: unless-stopped
+
   job-service:
     build:
       context: .
@@ -163,3 +224,4 @@ volumes:
   pgdata:
   resumes:
   authkeys:
+  redisdata:
